@@ -157,25 +157,36 @@ function publish() {
   return state;
 }
 const pairing = new Pairing({ open: (url) => shell.openExternal(url) });
+// In memory first: losing the agent closes the bar to this account even if the
+// preferences file cannot be written.
+function remember(profile) {
+  config = { ...config, profile };
+  try {
+    write(config);
+  } catch (e) {
+    console.warn("Could not save preferences.", e.message);
+  }
+}
 let profileCheck = 0;
-let agentLosses = 0;
+// Counts account checks and losses of the agent. Only the latest counts.
+let profileTurn = 0;
 // Keep the agent name and token balance current without slowing a request.
 async function refreshProfile(force = false) {
   const key = readKey(config, safeStorage);
   if (!key) return settings();
   if (!force && Date.now() - profileCheck < 45000) return settings();
   profileCheck = Date.now();
-  const asked = agentLosses;
+  const turn = ++profileTurn;
   try {
     const profile = await me(key);
-    // Asked before Viato said the agent is gone: that answer is out of date.
-    if (asked !== agentLosses) return publish();
+    // Something newer is known by now: this answer is out of date.
+    if (turn !== profileTurn) return publish();
     // An answer for a key that has since been replaced says nothing about now.
     if (readKey(config, safeStorage) !== key) return publish();
     if (!profile) signOutLocally();
     else {
       const was = ready();
-      write({ ...config, profile });
+      remember(profile);
       // The agent went away: nothing may keep running for this account.
       if (was && !ready()) {
         // Hidden for a moment to take a picture still counts as in use.
@@ -264,7 +275,10 @@ const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
+let panelCheckUntil = 0;
 handle("permissions", PANEL, async (_, action) => {
+  // Every microphone check asks for the current state first.
+  panelCheckUntil = Date.now() + 15000;
   if (action === "input" && mac) {
     systemPreferences.isTrustedAccessibilityClient(true);
     if (!systemPreferences.isTrustedAccessibilityClient(false))
@@ -286,10 +300,9 @@ handle("permissions", PANEL, async (_, action) => {
     );
   return permissionState();
 });
-let panelCaptureUntil = 0;
 handle("testScreen", PANEL, async () => {
   // The permission check is about to ask for the screen. Allow it briefly.
-  panelCaptureUntil = Date.now() + 15000;
+  panelCheckUntil = Date.now() + 15000;
   if (driver.hypr) {
     const output = await driver.monitor();
     if (!(await driver.screenshot(output.name)).length)
@@ -432,6 +445,11 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
+// The header of a WebM file: its signature, then the document type by name.
+const isWebm = (data) => {
+  const head = Buffer.from(data, 0, Math.min(64, data.byteLength));
+  return head.readUInt32BE(0) === 0x1a45dfa3 && head.includes("webm");
+};
 listen("result", BAR, (_, id, value, error) => {
   const request = Number.isInteger(id) && requests.get(id);
   if (!request) return;
@@ -446,8 +464,7 @@ listen("result", BAR, (_, id, value, error) => {
       ? value instanceof ArrayBuffer &&
         value.byteLength > 4 &&
         value.byteLength < 200_000_000 &&
-        // The first bytes of every WebM file.
-        new DataView(value).getUint32(0) === 0x1a45dfa3
+        isWebm(value)
       : typeof value === "string" &&
         value.length < 30_000_000 &&
         value.startsWith("data:image/");
@@ -560,22 +577,30 @@ function settleApproval(id, value) {
 }
 listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
 let seenWindow = null;
-// An identifier for the window in front, where the platform can give one
-// (Windows and X11). Null elsewhere, and then the check is skipped.
+// Which window is in front, where the platform can say (Windows and X11).
+// null: this platform cannot, so the check is skipped. "none": no window has
+// the focus. "unknown": no answer this time, which never counts as a match.
 async function frontWindow() {
-  try {
-    if (process.platform === "win32")
-      return String(require("koffi").address(driver.active()));
-    if (linux && !driver.hypr)
-      return (
-        await promisify(execFile)("xdotool", ["getactivewindow"], {
-          timeout: 1000,
-        })
-      ).stdout.trim();
-  } catch {
-    // No answer is treated as unknown.
+  if (process.platform === "win32") {
+    try {
+      const front = driver.active();
+      return front ? String(require("koffi").address(front)) : "none";
+    } catch {
+      return "unknown";
+    }
   }
-  return null;
+  if (!linux || driver.hypr) return null;
+  try {
+    const { stdout } = await promisify(execFile)(
+      "xdotool",
+      ["getactivewindow"],
+      { timeout: 1000 },
+    );
+    return stdout.trim() || "none";
+  } catch (e) {
+    // xdotool exits with an error when nothing has the focus.
+    return typeof e.code === "number" ? "none" : "unknown";
+  }
 }
 // Show what is about to happen and wait for a yes. Used when the person has
 // asked to approve each action, and whenever the agent explains itself while
@@ -672,8 +697,9 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
   // those the next screenshot decides.
   let expected = localOnly ? null : seenWindow;
   const moved = async () => {
-    const now = expected && (await frontWindow());
-    return !!now && now !== expected;
+    if (!expected) return false;
+    const now = await frontWindow();
+    return now === "unknown" || now !== expected;
   };
   if (planned.length && (await moved()))
     return "Not done: a different window came to the front first. Look at the new screen before deciding what to do.";
@@ -783,17 +809,14 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
         observed = await check();
     }
     if (pointerInput) {
-      if (visibility.park(last)) {
-        await delay(35);
-        observed = await check();
-      }
+      if (visibility.park(last)) await delay(35);
+      // Last look before acting: the right window is still in front, and the
+      // person has not moved the pointer or pressed Stop meanwhile.
+      if (await moved()) return stoppedEarly;
+      observed = await check();
       if (process.platform === "win32")
         alignWindowsPointer(last, observed, screen, driver.move, mode);
     }
-    // Another window may have come up, or Stop been pressed, while the pointer
-    // was moving.
-    if (pointerInput && (await moved())) return stoppedEarly;
-    if (token !== epoch) throw Error("Cancelled");
     if (a.includes("click")) {
       expected = null;
       await driver.click(
@@ -863,15 +886,8 @@ function connect() {
     error: (message, action) => {
       if (action === "signin") signOutLocally();
       if (action === "agent" && config.profile) {
-        agentLosses++;
-        // In memory first: the bar is closed to this account even if the
-        // preferences file cannot be written.
-        config = { ...config, profile: { ...config.profile, ready: false } };
-        try {
-          write(config);
-        } catch (e) {
-          console.warn("Could not save preferences.", e.message);
-        }
+        profileTurn++;
+        remember({ ...config.profile, ready: false });
       }
       stop(message);
       if (action) ui("action", action);
@@ -1100,35 +1116,38 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
-    // A window may have the microphone while listening or checking access, and
-    // the screen while a picture of it is wanted. Nothing else, ever.
-    const wantsScreen = (win) =>
-      win === bar ? requests.size > 0 : Date.now() < panelCaptureUntil;
+    // The microphone, while listening or checking access. Screen pictures have
+    // their own handler below. Nothing else, and never the camera.
     session.defaultSession.setPermissionRequestHandler(
       (contents, permission, callback, details) => {
-        const win = [bar, panel].find(
-          (w) => w && !w.isDestroyed() && w.webContents === contents,
+        const from = (win) =>
+          win && !win.isDestroyed() && win.webContents === contents;
+        const allowed =
+          (from(bar) && (voice || requests.size > 0)) ||
+          (from(panel) && Date.now() < panelCheckUntil);
+        const camera =
+          permission === "media" && details?.mediaTypes?.includes("video");
+        callback(
+          allowed &&
+            !camera &&
+            ["media", "display-capture"].includes(permission),
         );
-        if (!win) return callback(false);
-        const video = details?.mediaTypes?.includes("video");
-        if (
-          permission === "display-capture" ||
-          (permission === "media" && video)
-        )
-          return callback(wantsScreen(win));
-        callback(permission === "media" && (win === panel || voice));
       },
     );
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
-        // The bar may capture only while a screenshot or recording is wanted.
-        const frames = [
-          requests.size ? bar : null,
-          Date.now() < panelCaptureUntil ? panel : null,
-        ]
-          .filter((win) => win && !win.isDestroyed())
-          .map((win) => win.webContents.mainFrame);
-        if (!frames.includes(req.frame)) return callback({});
+        // The bar may capture only while a screenshot or recording is wanted,
+        // and only for that one. The panel only during a permission check.
+        const wanted = [...requests.keys()];
+        const allowed = () =>
+          (!bar.isDestroyed() &&
+            req.frame === bar.webContents.mainFrame &&
+            wanted.some((id) => requests.has(id))) ||
+          (!!panel &&
+            !panel.isDestroyed() &&
+            req.frame === panel.webContents.mainFrame &&
+            Date.now() < panelCheckUntil);
+        if (!allowed()) return callback({});
         try {
           const sources = await desktopCapturer.getSources({
             types: ["screen"],
@@ -1138,11 +1157,7 @@ else
             sources.find((s) => s.display_id === String(primary().id)) ||
             (sources.length === 1 ? sources[0] : null);
           // Stop may have come in while the screens were being listed.
-          callback(
-            video && (req.frame !== bar.webContents.mainFrame || requests.size)
-              ? { video }
-              : {},
-          );
+          callback(video && allowed() ? { video } : {});
         } catch {
           callback({});
         }

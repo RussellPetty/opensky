@@ -289,6 +289,11 @@ const opened = [];
     settings,
     '$("saved").textContent.includes("Not saved") && !$("fast").checked && !dirty.size',
   );
+  // Trying again and closing at once saves nothing behind the person's back.
+  await run(settings, 'closing = true; $("fast").click(); close()');
+  await until(settings, '$("saved").textContent.includes("Not saved")');
+  assert.equal(await run(settings, "dirty.size"), 0);
+  assert.equal(await run(settings, '$("fast").checked'), false);
   fs.writeFileSync = keep;
   assert.ok(!JSON.parse(fs.readFileSync(file, "utf8")).fast);
 

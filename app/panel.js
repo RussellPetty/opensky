@@ -315,6 +315,8 @@ $("signOut").onclick = async () => {
   }
 };
 let saveTimer;
+// Closing was asked for once already and a save failed.
+let closing = false;
 // Settings the person has changed that are not safely stored yet. Only these
 // are sent, and only these are protected from updates that arrive meanwhile.
 const dirty = new Map();
@@ -351,14 +353,16 @@ async function saveNow() {
   } catch (e) {
     // Show what is really in force. A switch must never look on when it is
     // not, or come back later by itself. Written instructions are kept to retry.
-    for (const name of sent.keys())
-      if (name !== "preferences") dirty.delete(name);
+    for (const [name, value] of sent)
+      if (name !== "preferences" && dirty.get(name) === value)
+        dirty.delete(name);
     apply(await viato.invoke("settings").catch(() => prefs));
     $("saved").textContent = "Not saved. " + reason(e);
     return false;
   }
 }
 function save(name) {
+  closing = false;
   dirty.set(name, fields[name]());
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 350);
@@ -391,11 +395,10 @@ $("checkUpdates").onclick = async () => {
     $("updateStatus").textContent = reason(e);
   }
 };
-let closing = false;
 // Nothing typed in Settings is lost by closing the window.
 async function close() {
   // Stay open on a failed save, so the person sees it. A second try closes.
-  if (!closing && !(await saveNow())) {
+  if (!(await saveNow()) && !closing) {
     closing = true;
     return;
   }
