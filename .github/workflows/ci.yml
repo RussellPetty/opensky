@@ -40,7 +40,10 @@ jobs:
       - run: npm run check
       - name: Exercise Electron on a virtual X11 desktop
         if: runner.os == 'Linux'
-        run: xvfb-run -a npm run smoke
+        # xdotool is how the app presses keys and clicks on X11.
+        run: |
+          sudo apt-get update && sudo apt-get install -y xdotool
+          xvfb-run -a npm run smoke
       - name: Exercise Electron on the native desktop
         if: runner.os != 'Linux'
         run: npm run smoke

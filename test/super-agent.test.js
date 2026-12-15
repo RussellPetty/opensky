@@ -521,3 +521,10 @@ test("a spoken command is marked as spoken, so a change in cost can be confirmed
     [[{ action: "speed", text: "fast" }], true, "", true],
   ]);
 });
+
+test("the Windows installer can be compiled: no commas in the version text", () => {
+  // makensis.cmd splits its arguments at commas and fails on what is left.
+  const { description, productName, author } = require("../package.json");
+  for (const text of [description, productName, author])
+    assert.doesNotMatch(text, /[,;"]/, text);
+});
