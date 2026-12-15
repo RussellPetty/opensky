@@ -21,7 +21,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 - Move the mouse, type, or press <kbd>Esc</kbd> and the agent pauses. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
 - **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
-- Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes and approve it first. If a different window has come to the front by the time you answer, nothing is run (Windows and Linux).
+- Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes and approve it first. On Windows and Linux X11, if a different window has come to the front, the agent looks again instead of acting on it.
 - Whenever the agent explains what it is about to do while doing it, for example before sending, buying or deleting, the app stops and asks you, whatever that setting says.
 - A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 

@@ -103,7 +103,7 @@ $("gear").onclick = () => viato.send("panel");
 // captures, so one that was cancelled while it was still starting is closed
 // the moment it arrives instead of being left running.
 function dropDisplay() {
-  if (recorder?.state === "recording") return;
+  if (recorder?.state === "recording") recorder.stop();
   shown++;
   display?.getTracks().forEach((t) => t.stop());
   display = null;
@@ -242,13 +242,13 @@ function capture() {
 }
 const frameCanvas = document.createElement("canvas");
 async function media(kind, arg) {
+  const mine = shown;
   await capture();
+  // Cancelled while the screen was being opened.
+  if (mine !== shown || !display) throw Error("Cancelled");
   if (kind === "record") {
-    const mine = shown;
     const parts = [];
     const blob = await new Promise((resolve, reject) => {
-      // Stop may have arrived while the screen was being opened.
-      if (mine !== shown || !display) return reject(Error("Cancelled"));
       recorder = new MediaRecorder(display, { mimeType: "video/webm" });
       const current = recorder;
       current.ondataavailable = (e) => parts.push(e.data);
@@ -324,7 +324,8 @@ viato.on("ui", async (name, data) => {
       release();
       break;
     case "cancel":
-      if (recorder?.state === "recording") recorder.stop();
+      // Also ends a capture or recording that has not started yet.
+      dropDisplay();
       break;
     case "media":
       try {

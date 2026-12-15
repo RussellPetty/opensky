@@ -161,9 +161,7 @@ $("permNext").onclick = () => show("ready");
 async function finish(listen) {
   try {
     await viato.invoke("save", {
-      language: prefs.language,
-      preferences: prefs.preferences,
-      slow: prefs.slow,
+      account: prefs.account,
       autoListen: $("autoListenFirst").checked,
     });
     await viato.invoke("finish", listen);
@@ -317,32 +315,50 @@ $("signOut").onclick = async () => {
   }
 };
 let saveTimer;
-async function saveNow() {
-  if (!saveTimer) return;
+// Settings the person has changed that are not safely stored yet. Only these
+// are sent, and only these are protected from updates that arrive meanwhile.
+const dirty = new Map();
+const fields = {
+  language: () => $("language").value,
+  preferences: () => $("preferences").value,
+  slow: () => $("slow").checked,
+  fast: () => $("fast").checked,
+  confirm: () => $("confirm").checked,
+  autoListen: () => $("autoListen").checked,
+};
+function forgetEdits() {
   clearTimeout(saveTimer);
   saveTimer = null;
+  dirty.clear();
+}
+async function saveNow() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!dirty.size) return;
+  const sent = new Map(dirty);
   try {
-    prefs = await viato.invoke("save", {
-      language: $("language").value,
-      preferences: $("preferences").value,
-      slow: $("slow").checked,
-      fast: $("fast").checked,
-      confirm: $("confirm").checked,
-      autoListen: $("autoListen").checked,
+    const next = await viato.invoke("save", {
+      account: prefs.account,
+      ...Object.fromEntries(sent),
     });
+    // A field changed again while this was saving stays pending.
+    for (const [name, value] of sent)
+      if (dirty.get(name) === value) dirty.delete(name);
+    apply(next);
     $("saved").textContent = "Saved";
     setTimeout(() => ($("saved").textContent = ""), 1600);
   } catch (e) {
     $("saved").textContent = reason(e);
   }
 }
-function save() {
+function save(name) {
+  dirty.set(name, fields[name]());
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 350);
 }
-for (const id of ["language", "slow", "fast", "confirm", "autoListen"])
-  $(id).onchange = save;
-$("preferences").oninput = save;
+for (const name of ["language", "slow", "fast", "confirm", "autoListen"])
+  $(name).onchange = () => save(name);
+$("preferences").oninput = () => save("preferences");
 $("pointerMode").onchange = async () => {
   const select = $("pointerMode");
   try {
@@ -407,19 +423,18 @@ function apply(settings) {
         : profile.tokens.toLocaleString("en-US");
   $("shortcut").textContent = settings.shortcut;
   $("pointerMode").value = settings.pointerMode;
-  // A choice the person has just made, and that is still being saved, is
-  // never overwritten by an account update that happened to arrive first.
-  if (!saveTimer) {
-    $("slow").checked = settings.slow;
-    $("fast").checked = settings.fast;
-    $("confirm").checked = settings.confirm;
-    $("autoListen").checked = settings.autoListen;
-  }
+  // A choice that is still being saved is never overwritten by an update that
+  // happened to arrive first. Everything else follows along.
+  for (const name of ["slow", "fast", "confirm", "autoListen"])
+    if (!dirty.has(name)) $(name).checked = settings[name];
   $("automaticUpdates").checked = settings.automaticUpdates;
   $("updateRow").hidden = !settings.packaged;
   $("appVersion").textContent = "Viato Desktop " + settings.version;
   $("sideVersion").textContent = "Version " + settings.version;
-  if (!saveTimer && (editing !== $("preferences") || !settings.signedIn))
+  if (
+    !dirty.has("preferences") &&
+    (editing !== $("preferences") || !settings.signedIn)
+  )
     $("preferences").value = settings.preferences;
   if (!$("language").options.length)
     $("language").replaceChildren(
@@ -430,13 +445,15 @@ function apply(settings) {
         return new Option(text, id);
       }),
     );
-  if (!saveTimer && editing !== $("language"))
+  if (!dirty.has("language") && editing !== $("language"))
     $("language").value = settings.language;
 }
 function view(name) {
   // Settings are only reachable once setup is complete.
   const welcome = name === "welcome" || !prefs.onboarded;
   $("window").dataset.mode = welcome ? "welcome" : "settings";
+  // Onboarding is over once Settings are showing.
+  if (!welcome) step = "";
   if (welcome) resume();
   else
     open(
@@ -447,11 +464,9 @@ function view(name) {
 }
 viato.on("ui", (name, data) => {
   if (name === "settings") {
-    // Signed out underneath an unsaved edit: it belonged to the old account.
-    if (prefs?.signedIn && !data.signedIn) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
+    // The account changed underneath an unsaved edit: it belonged to the old
+    // one.
+    if (prefs && prefs.account !== data.account) forgetEdits();
     const was = prefs && [
       prefs.signedIn,
       prefs.onboarded,

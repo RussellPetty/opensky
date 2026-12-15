@@ -131,6 +131,7 @@ function settings() {
     packaged: app.isPackaged,
     automaticUpdates: !!config.automaticUpdates,
     signedIn: signedIn(),
+    account,
     profile: signedIn() ? config.profile || null : null,
     language: languageCode(config.language),
     languages: languageCatalog(),
@@ -173,8 +174,11 @@ async function refreshProfile(force = false) {
       write({ ...config, profile });
       // The agent went away: nothing may keep running for this account.
       if (was && !ready()) {
+        const watching = bar.isVisible();
         stop();
         bar.hide();
+        // Never just vanish: show how to get the agent back.
+        if (watching) openPanel("welcome");
       }
     }
   } catch {
@@ -183,7 +187,8 @@ async function refreshProfile(force = false) {
   return publish();
 }
 // Everything tied to the account goes with it, so the next person to sign in
-// on this computer starts clean.
+// on this computer starts clean. "Ask before it acts" protects the computer,
+// so it stays on whoever signs in.
 function withoutAccount(current) {
   const next = { ...current };
   for (const key of [
@@ -194,17 +199,20 @@ function withoutAccount(current) {
     "onboarded",
     "autoListen",
     "fast",
-    "confirm",
   ])
     delete next[key];
   return next;
 }
 function signOutLocally() {
+  account++;
   write(withoutAccount(config));
   stop();
   ui("clear");
 }
 let signInAttempt = 0;
+// Counts sign-ins and sign-outs, so a setting saved for one account can never
+// land on the next.
+let account = 0;
 function cancelSignIn() {
   signInAttempt++;
   pairing.cancel();
@@ -220,6 +228,7 @@ handle("signIn", PANEL, async () => {
     live?.close();
     live = null;
     write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
+    account++;
   } catch (e) {
     // A key that was issued but not kept must not stay valid.
     revoke(key);
@@ -416,14 +425,24 @@ function arm() {
 let requestId = 0;
 const requests = new Map();
 listen("result", BAR, (_, id, value, error) => {
-  if (!Number.isInteger(id)) return;
-  // A screenshot is a data URL; a recording is raw bytes. Nothing else, and
-  // nothing absurdly large.
-  const image = typeof value === "string" && value.length < 30_000_000;
-  const video = value instanceof ArrayBuffer && value.byteLength < 200_000_000;
-  if (value != null && !image && !video)
-    return requests.get(id)?.(null, "Unexpected screen data.");
-  requests.get(id)?.(value, typeof error === "string" ? error : undefined);
+  const request = Number.isInteger(id) && requests.get(id);
+  if (!request) return;
+  if (value == null)
+    return request.settle(
+      null,
+      typeof error === "string" && error ? error : "Screen capture failed.",
+    );
+  // A recording is raw bytes; a screenshot or crop is an image data URL.
+  const expected =
+    request.kind === "record"
+      ? value instanceof ArrayBuffer && value.byteLength < 200_000_000
+      : typeof value === "string" &&
+        value.length < 30_000_000 &&
+        value.startsWith("data:image/");
+  request.settle(
+    expected ? value : null,
+    expected ? "" : "Unexpected screen data.",
+  );
 });
 async function media(kind, arg) {
   if (driver.hypr && kind !== "record") {
@@ -452,14 +471,17 @@ async function media(kind, arg) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
     const timer = setTimeout(
-      () => requests.get(id)?.(null, "Screen capture timed out."),
+      () => requests.get(id)?.settle(null, "Screen capture timed out."),
       25000,
     );
-    requests.set(id, (value, error) => {
-      clearTimeout(timer);
-      requests.delete(id);
-      if (error) reject(Error(error));
-      else resolve(value);
+    requests.set(id, {
+      kind,
+      settle: (value, error) => {
+        clearTimeout(timer);
+        requests.delete(id);
+        if (error) reject(Error(error));
+        else resolve(value);
+      },
     });
     ui("media", { id, kind, arg });
   });
@@ -525,6 +547,7 @@ function settleApproval(id, value) {
   resolve(value);
 }
 listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
+let seenWindow = null;
 // An identifier for the window in front, where the platform can give one
 // (Windows and X11). Null elsewhere, and then the check is skipped.
 async function frontWindow() {
@@ -533,7 +556,9 @@ async function frontWindow() {
       return String(require("koffi").address(driver.active()));
     if (linux && !driver.hypr)
       return (
-        await promisify(execFile)("xdotool", ["getactivewindow"])
+        await promisify(execFile)("xdotool", ["getactivewindow"], {
+          timeout: 1000,
+        })
       ).stdout.trim();
   } catch {
     // No answer is treated as unknown.
@@ -544,12 +569,17 @@ async function frontWindow() {
 // asked to approve each action, and whenever the agent explains itself while
 // acting, which is how it asks before something that cannot be undone.
 async function approve(plan, token) {
-  // The window the actions are meant for. If it is no longer in front after
-  // the person answers, the yes was for something else.
-  const target = bar.isFocused() ? null : await frontWindow();
-  plan.marks.forEach((s, i) =>
-    mark({ action: "label", x: s.x, y: s.y, text: String(i + 1) }, 130000),
-  );
+  // The same number marks the spot and the line that describes it. A part of
+  // the screen about to be copied is outlined in full.
+  for (const { step: s, number } of plan.marks)
+    mark(
+      s.action === "copy_region"
+        ? { action: "box", x: s.x, y: s.y, w: s.w, h: s.h, text: number }
+        : { action: "label", x: s.x, y: s.y, text: number },
+      130000,
+    );
+  const pointer = plan.scrolls ? await cursor() : null;
+  if (token !== epoch) throw Error("Cancelled");
   visibility?.restore();
   if (!bar.isVisible()) bar.showInactive();
   const id = ++approvalId;
@@ -567,13 +597,18 @@ async function approve(plan, token) {
   }
   if (token !== epoch) throw Error("Cancelled");
   if (!ok) throw Error("Stopped · The remaining actions were not run");
-  if (plan.steps.length) {
-    await release();
-    await delay(120);
-    if (token !== epoch) throw Error("Cancelled");
-    const now = await frontWindow();
-    if (target && now && target !== now)
-      throw Error("Stopped · The window in front changed, so nothing was run");
+  // Answering with the mouse put the bar in front. Step back, give the focus
+  // to the app underneath, and keep the bar out of any picture being taken.
+  await release();
+  visibility?.park();
+  await delay(140);
+  if (token !== epoch) throw Error("Cancelled");
+  if (pointer) {
+    // A scroll without a position means "where the pointer was".
+    await driver.move(
+      mac || driver.hypr ? pointer : screen.dipToScreenPoint(pointer),
+    );
+    await delay(20);
   }
 }
 // `spoken` marks a built-in command that came from speech rather than typing.
@@ -593,6 +628,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
           said: "Turn on Fast mode? It uses tokens at twice the rate.",
           steps: [],
           marks: [],
+          scrolls: false,
         },
         token,
       );
@@ -608,10 +644,26 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       {
         said: String(said || "").slice(0, 2000),
         steps: planned.map(describe),
-        marks: planned.filter((s) => s.x != null),
+        marks: planned
+          .map((step, i) => ({ step, number: String(i + 1) }))
+          .filter(({ step }) => step.x != null),
+        scrolls: planned.some((s) => s.action === "scroll" && s.x == null),
       },
       token,
     );
+  // Input goes to the window in the screenshot or nowhere. If another one has
+  // come to the front, the agent is told to look again. Opening an app,
+  // clicking or a shortcut may change windows on purpose, so after one of
+  // those the next screenshot decides.
+  let expected = localOnly ? null : seenWindow;
+  const moved = async () => {
+    const now = expected && (await frontWindow());
+    return !!now && now !== expected;
+  };
+  if (planned.length && (await moved()))
+    return "Not done: a different window came to the front first. Look at the new screen before deciding what to do.";
+  const stoppedEarly =
+    "Stopped partway: a different window came to the front. Look at the new screen before continuing.";
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -631,6 +683,8 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
+    if ((pointerInput || ["press", "type"].includes(a)) && (await moved()))
+      return stoppedEarly;
     let observed;
     if (!["label", "line", "box", "open", "record"].includes(a))
       observed = await check();
@@ -668,6 +722,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     }
     if (a === "open") {
       if (!localOnly) await check();
+      expected = null;
       await openProgram(s.text);
       if (!localOnly) await delay(220);
       continue;
@@ -718,6 +773,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     // Stop may have been pressed while the pointer was moving.
     if (token !== epoch) throw Error("Cancelled");
     if (a.includes("click")) {
+      expected = null;
       await driver.click(
         last,
         a === "right_click" ? "right" : "left",
@@ -726,6 +782,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     }
     if (a === "scroll") await driver.scroll(s.dy);
     if (a === "press") {
+      expected = null;
       // Otherwise our global stop shortcut intercepts Escape before it
       // reaches the active app (e.g. leaving a text box in Excalidraw).
       const sendEscape =
@@ -741,6 +798,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     if (a === "type") {
       // Short pieces, so Stop and taking over cut typing off quickly.
       for (const chunk of s.text.match(/.{1,60}/gsu)) {
+        if (await moved()) return stoppedEarly;
         await check();
         await driver.type(chunk);
         await delay(12);
@@ -782,9 +840,15 @@ function connect() {
     },
     error: (message, action) => {
       if (action === "signin") signOutLocally();
+      if (action === "agent" && config.profile)
+        write({ ...config, profile: { ...config.profile, ready: false } });
       stop(message);
       if (action) ui("action", action);
       publish();
+      if (action === "agent") {
+        bar.hide();
+        openPanel("welcome");
+      }
     },
     status: (text) => {
       busy = true;
@@ -796,6 +860,9 @@ function connect() {
       const token = epoch;
       prepare();
       await settled;
+      if (token !== epoch) return "";
+      // The actions that come back are meant for the window in this picture.
+      seenWindow = await frontWindow();
       if (token !== epoch) return "";
       return media("frame");
     },
@@ -810,20 +877,17 @@ handle("settings", BOTH, settings);
 handle("save", PANEL, (_, prefs) => {
   // Preferences belong to an account. Nothing is kept for nobody.
   if (!signedIn()) throw Error("Sign in to Viato first.");
-  if (!prefs || typeof prefs !== "object") throw Error("Nothing to save.");
-  write({
-    ...config,
-    language: languageCode(prefs.language ?? config.language),
-    preferences: String(prefs.preferences ?? config.preferences ?? "").slice(
-      0,
-      3000,
-    ),
-    slow: !!prefs.slow,
-    fast: prefs.fast === undefined ? !!config.fast : prefs.fast === true,
-    confirm:
-      prefs.confirm === undefined ? !!config.confirm : prefs.confirm === true,
-    autoListen: !!prefs.autoListen && signedIn(),
-  });
+  if (!prefs || typeof prefs !== "object" || prefs.account !== account)
+    throw Error("Your account changed. Nothing was saved.");
+  // Only what the person changed is sent, so nothing else is overwritten.
+  const next = { ...config };
+  if (prefs.language !== undefined)
+    next.language = languageCode(prefs.language);
+  if (typeof prefs.preferences === "string")
+    next.preferences = prefs.preferences.slice(0, 3000);
+  for (const name of ["slow", "fast", "confirm", "autoListen"])
+    if (typeof prefs[name] === "boolean") next[name] = prefs[name];
+  write(next);
   // New instructions apply from the next request. Work in progress is left
   // alone unless the person is using Settings instead of watching it.
   if (busy || voice) stop();
@@ -1004,9 +1068,24 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
+    // The microphone and screen are the only things a window may ask for.
+    session.defaultSession.setPermissionRequestHandler(
+      (contents, permission, callback) =>
+        callback(
+          ["media", "display-capture"].includes(permission) &&
+            [bar, panel].some(
+              (win) =>
+                win && !win.isDestroyed() && win.webContents === contents,
+            ),
+        ),
+    );
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
-        const frames = [bar, Date.now() < panelCaptureUntil ? panel : null]
+        // The bar may capture only while a screenshot or recording is wanted.
+        const frames = [
+          requests.size ? bar : null,
+          Date.now() < panelCaptureUntil ? panel : null,
+        ]
           .filter((win) => win && !win.isDestroyed())
           .map((win) => win.webContents.mainFrame);
         if (!frames.includes(req.frame)) return callback({});

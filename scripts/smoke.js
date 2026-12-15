@@ -248,6 +248,22 @@ const opened = [];
     await wait(200);
     assert.ok(opened.some((url) => url.endsWith("/settings?tab=billing")));
     server.state.status = 200;
+
+    // The agent was deleted in Viato: the bar gives way to the screen that
+    // says how to get it back, and comes back once there is one again.
+    server.state.status = 403;
+    server.state.code = "no_agent";
+    server.state.agent = null;
+    await run(bar, 'input.value="What is this?"; $("command").requestSubmit()');
+    await until(panel, '!$("stepAgent").hidden');
+    assert.equal(bar.isVisible(), false);
+    server.state.status = 200;
+    server.state.agent = "Ada";
+    await run(panel, '$("recheckAgent").click()');
+    await until(panel, '$("window").dataset.mode==="settings"');
+    await run(panel, 'viato.send("closePanel")');
+    await find("bar.html");
+    console.log("Recovered from a missing agent");
   }
 
   // Settings, then sign out: the key is revoked and setup starts over.
@@ -262,6 +278,15 @@ const opened = [];
     "document.querySelector('[data-page=\"preferences\"]').click()",
   );
   await until(settings, '$("language").options.length>150');
+  // An account update that lands while a choice is being saved never undoes it.
+  await run(
+    settings,
+    '$("confirm").click(); viato.invoke("account"); $("slow").click()',
+  );
+  await until(
+    settings,
+    'viato.invoke("settings").then((s)=>s.confirm && s.slow && $("confirm").checked && !dirty.size)',
+  );
   await run(
     settings,
     '$("pointerMode").value="controller"; $("pointerMode").onchange()',
@@ -279,6 +304,12 @@ const opened = [];
     '$("window").dataset.mode==="welcome" && !$("stepSignIn").hidden',
   );
   assert.equal(server.state.keys.size, 0, "the device key was revoked");
+  // Asking before acting protects this computer, whoever signs in next.
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(dir, "preferences.json"), "utf8"))
+      .confirm,
+    true,
+  );
   assert.equal(
     JSON.parse(fs.readFileSync(path.join(dir, "preferences.json"), "utf8"))
       .secret,

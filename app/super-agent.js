@@ -39,7 +39,7 @@ function failure(status, body) {
       body?.code === "no_agent"
         ? "Create your Super Agent in Viato, then try again."
         : "Your Viato account can’t use the desktop app yet.",
-      "agent",
+      body?.code === "no_agent" ? "agent" : undefined,
     );
   if (status === 429)
     return Error("Your Super Agent is busy. Try again in a moment.");

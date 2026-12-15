@@ -8,7 +8,8 @@ Viato Desktop can click and type in apps with your desktop permissions. A model 
 
 - Every action is checked before it runs: only the listed kinds of action, positions inside the screenshot, known apps, single keyboard shortcuts.
 - If the agent explains what it is doing while it acts, the app stops and asks you before anything happens.
-- With **Ask before it acts** on (Settings → Preferences), every set of clicks, keystrokes, app launches, screen recordings and clipboard changes waits for your OK, with the full text it would type. On Windows and Linux the app also checks that the same window is still in front after you answer; on Mac it cannot, so answer from the app you were in.
+- With **Ask before it acts** on (Settings → Preferences), every set of clicks, keystrokes, app launches, screen recordings and clipboard changes waits for your OK, with the full text it would type. This setting belongs to the computer and stays on when someone else signs in.
+- On Windows and Linux X11, clicks and typing go to the window the agent saw in its screenshot. If another window has come to the front, nothing is sent and the agent looks again. Mac and Hyprland cannot check this, so leave the app you are working in at the front.
 - Turning on Fast mode by voice asks you first, because it doubles what requests cost.
 
 Keep private windows closed and watch each action. For anything that matters, turn **Ask before it acts** on.
@@ -23,13 +24,13 @@ Everything the app itself sends goes to Viato (`https://viato.ai`) over HTTPS. T
 
 Opening things in your browser is separate: `open browser` opens your browser's start page (Google on Windows and Linux), and help links open viato.ai or this project's pages. Your sign-in is never part of those.
 
-| When | What is sent |
-| --- | --- |
-| A typed built-in command (`scroll down`, `open downloads`, `label …`, `screenshot`, `record 3`) | Nothing. It runs on this computer. |
-| A typed request | Your words, your custom instructions, the last few exchanges, the result of each action, and a screenshot of your primary screen taken for that step. |
-| A spoken request or command | The audio of what you said, once, when you finish speaking, to be turned into text. If the words are a built-in command it then runs on this computer; otherwise the text is sent like a typed request. |
-| While listening | The microphone is open. Audio is sent only when speech is detected, one request at a time. The screen is not captured until a request needs it, and capture stops when the request ends. |
-| Opening Settings or the bar | Your account line (name, Super Agent name, token balance) is refreshed. |
+| When                                                                                            | What is sent                                                                                                                                                                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A typed built-in command (`scroll down`, `open downloads`, `label …`, `screenshot`, `record 3`) | Nothing. It runs on this computer.                                                                                                                                                                      |
+| A typed request                                                                                 | Your words, your custom instructions, the last few exchanges, the result of each action, and a screenshot of your primary screen taken for that step.                                                   |
+| A spoken request or command                                                                     | The audio of what you said, once, when you finish speaking, to be turned into text. If the words are a built-in command it then runs on this computer; otherwise the text is sent like a typed request. |
+| While listening                                                                                 | The microphone is open. Audio is sent only when speech is detected, one request at a time. The screen is not captured until a request needs it, and capture stops when the request ends.                |
+| Opening Settings or the bar                                                                     | Your account line (name, Super Agent name, token balance) is refreshed.                                                                                                                                 |
 
 Screenshots are scaled to at most 1440 pixels on the long side and sent as JPEG. Only the newest screenshot is included with each step.
 

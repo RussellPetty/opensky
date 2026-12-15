@@ -80,7 +80,7 @@ function mock(options = {}) {
       return json(200, { text: options.heard || "scroll down" });
     if (url.pathname === "/api/desktop/chat/completions") {
       if (state.status !== 200)
-        return json(state.status, { error: "mock", code: options.code });
+        return json(state.status, { error: "mock", code: state.code });
       const sent = JSON.parse(body);
       // The real route refuses anything but the conversation.
       if (
