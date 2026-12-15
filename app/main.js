@@ -158,14 +158,18 @@ function publish() {
 }
 const pairing = new Pairing({ open: (url) => shell.openExternal(url) });
 let profileCheck = 0;
+let agentLosses = 0;
 // Keep the agent name and token balance current without slowing a request.
 async function refreshProfile(force = false) {
   const key = readKey(config, safeStorage);
   if (!key) return settings();
   if (!force && Date.now() - profileCheck < 45000) return settings();
   profileCheck = Date.now();
+  const asked = agentLosses;
   try {
     const profile = await me(key);
+    // Asked before Viato said the agent is gone: that answer is out of date.
+    if (asked !== agentLosses) return publish();
     // An answer for a key that has since been replaced says nothing about now.
     if (readKey(config, safeStorage) !== key) return publish();
     if (!profile) signOutLocally();
@@ -174,7 +178,8 @@ async function refreshProfile(force = false) {
       write({ ...config, profile });
       // The agent went away: nothing may keep running for this account.
       if (was && !ready()) {
-        const watching = bar.isVisible();
+        // Hidden for a moment to take a picture still counts as in use.
+        const watching = bar.isVisible() || visibility.parked;
         stop();
         bar.hide();
         // Never just vanish: show how to get the agent back.
@@ -344,6 +349,9 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
+  // A screenshot or recording still on its way is no longer wanted.
+  for (const request of [...requests.values()])
+    request.settle(null, "Cancelled");
   // A question still on screen is answered no.
   if (approval) settleApproval(approval.id, false);
   ui("cancel");
@@ -435,7 +443,11 @@ listen("result", BAR, (_, id, value, error) => {
   // A recording is raw bytes; a screenshot or crop is an image data URL.
   const expected =
     request.kind === "record"
-      ? value instanceof ArrayBuffer && value.byteLength < 200_000_000
+      ? value instanceof ArrayBuffer &&
+        value.byteLength > 4 &&
+        value.byteLength < 200_000_000 &&
+        // The first bytes of every WebM file.
+        new DataView(value).getUint32(0) === 0x1a45dfa3
       : typeof value === "string" &&
         value.length < 30_000_000 &&
         value.startsWith("data:image/");
@@ -600,6 +612,7 @@ async function approve(plan, token) {
   // Answering with the mouse put the bar in front. Step back, give the focus
   // to the app underneath, and keep the bar out of any picture being taken.
   await release();
+  if (token !== epoch) throw Error("Cancelled");
   visibility?.park();
   await delay(140);
   if (token !== epoch) throw Error("Cancelled");
@@ -610,6 +623,7 @@ async function approve(plan, token) {
     );
     await delay(20);
   }
+  return pointer;
 }
 // `spoken` marks a built-in command that came from speech rather than typing.
 async function act(steps, localOnly = false, said = "", spoken = false) {
@@ -639,8 +653,9 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       : "Back to normal speed.";
   }
   const planned = steps.filter(changes);
+  let restored = null;
   if (!localOnly && (config.confirm || said) && planned.length)
-    await approve(
+    restored = await approve(
       {
         said: String(said || "").slice(0, 2000),
         steps: planned.map(describe),
@@ -666,7 +681,8 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     "Stopped partway: a different window came to the front. Look at the new screen before continuing.";
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
-  let last = await cursor(),
+  // After an approval the pointer was put back; moving it since is taking over.
+  let last = restored || (await cursor()),
     result = "";
   const check = async () => {
     const current = await cursor();
@@ -683,7 +699,11 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
-    if ((pointerInput || ["press", "type"].includes(a)) && (await moved()))
+    if (
+      (pointerInput ||
+        ["press", "type", "record", "copy_region"].includes(a)) &&
+      (await moved())
+    )
       return stoppedEarly;
     let observed;
     if (!["label", "line", "box", "open", "record"].includes(a))
@@ -770,7 +790,9 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       if (process.platform === "win32")
         alignWindowsPointer(last, observed, screen, driver.move, mode);
     }
-    // Stop may have been pressed while the pointer was moving.
+    // Another window may have come up, or Stop been pressed, while the pointer
+    // was moving.
+    if (pointerInput && (await moved())) return stoppedEarly;
     if (token !== epoch) throw Error("Cancelled");
     if (a.includes("click")) {
       expected = null;
@@ -840,8 +862,17 @@ function connect() {
     },
     error: (message, action) => {
       if (action === "signin") signOutLocally();
-      if (action === "agent" && config.profile)
-        write({ ...config, profile: { ...config.profile, ready: false } });
+      if (action === "agent" && config.profile) {
+        agentLosses++;
+        // In memory first: the bar is closed to this account even if the
+        // preferences file cannot be written.
+        config = { ...config, profile: { ...config.profile, ready: false } };
+        try {
+          write(config);
+        } catch (e) {
+          console.warn("Could not save preferences.", e.message);
+        }
+      }
       stop(message);
       if (action) ui("action", action);
       publish();
@@ -862,8 +893,9 @@ function connect() {
       await settled;
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
-      seenWindow = await frontWindow();
+      const front = await frontWindow();
       if (token !== epoch) return "";
+      seenWindow = front;
       return media("frame");
     },
     arm,
@@ -1068,16 +1100,24 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
-    // The microphone and screen are the only things a window may ask for.
+    // A window may have the microphone while listening or checking access, and
+    // the screen while a picture of it is wanted. Nothing else, ever.
+    const wantsScreen = (win) =>
+      win === bar ? requests.size > 0 : Date.now() < panelCaptureUntil;
     session.defaultSession.setPermissionRequestHandler(
-      (contents, permission, callback) =>
-        callback(
-          ["media", "display-capture"].includes(permission) &&
-            [bar, panel].some(
-              (win) =>
-                win && !win.isDestroyed() && win.webContents === contents,
-            ),
-        ),
+      (contents, permission, callback, details) => {
+        const win = [bar, panel].find(
+          (w) => w && !w.isDestroyed() && w.webContents === contents,
+        );
+        if (!win) return callback(false);
+        const video = details?.mediaTypes?.includes("video");
+        if (
+          permission === "display-capture" ||
+          (permission === "media" && video)
+        )
+          return callback(wantsScreen(win));
+        callback(permission === "media" && (win === panel || voice));
+      },
     );
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
@@ -1097,7 +1137,12 @@ else
           const video =
             sources.find((s) => s.display_id === String(primary().id)) ||
             (sources.length === 1 ? sources[0] : null);
-          callback(video ? { video } : {});
+          // Stop may have come in while the screens were being listed.
+          callback(
+            video && (req.frame !== bar.webContents.mainFrame || requests.size)
+              ? { video }
+              : {},
+          );
         } catch {
           callback({});
         }

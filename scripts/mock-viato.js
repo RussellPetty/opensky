@@ -14,6 +14,7 @@ function mock(options = {}) {
     // Each entry answers one chat step: a string, or a list of desktop steps.
     script: options.script || [],
     status: options.status || 200,
+    code: options.code,
   };
   const profile = () => ({
     user: { name: "Jordan Rivera", email: "jordan@example.com" },

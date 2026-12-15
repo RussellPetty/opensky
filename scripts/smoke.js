@@ -278,6 +278,20 @@ const opened = [];
     "document.querySelector('[data-page=\"preferences\"]').click()",
   );
   await until(settings, '$("language").options.length>150');
+  // A save that fails is shown as it really is, and never comes back later.
+  const file = path.join(dir, "preferences.json");
+  const keep = fs.writeFileSync;
+  fs.writeFileSync = () => {
+    throw Error("disk full");
+  };
+  await run(settings, '$("fast").click()');
+  await until(
+    settings,
+    '$("saved").textContent.includes("Not saved") && !$("fast").checked && !dirty.size',
+  );
+  fs.writeFileSync = keep;
+  assert.ok(!JSON.parse(fs.readFileSync(file, "utf8")).fast);
+
   // An account update that lands while a choice is being saved never undoes it.
   await run(
     settings,

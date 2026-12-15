@@ -334,7 +334,7 @@ function forgetEdits() {
 async function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  if (!dirty.size) return;
+  if (!dirty.size) return true;
   const sent = new Map(dirty);
   try {
     const next = await viato.invoke("save", {
@@ -347,8 +347,15 @@ async function saveNow() {
     apply(next);
     $("saved").textContent = "Saved";
     setTimeout(() => ($("saved").textContent = ""), 1600);
+    return true;
   } catch (e) {
-    $("saved").textContent = reason(e);
+    // Show what is really in force. A switch must never look on when it is
+    // not, or come back later by itself. Written instructions are kept to retry.
+    for (const name of sent.keys())
+      if (name !== "preferences") dirty.delete(name);
+    apply(await viato.invoke("settings").catch(() => prefs));
+    $("saved").textContent = "Not saved. " + reason(e);
+    return false;
   }
 }
 function save(name) {
@@ -384,9 +391,15 @@ $("checkUpdates").onclick = async () => {
     $("updateStatus").textContent = reason(e);
   }
 };
+let closing = false;
 // Nothing typed in Settings is lost by closing the window.
 async function close() {
-  await saveNow();
+  // Stay open on a failed save, so the person sees it. A second try closes.
+  if (!closing && !(await saveNow())) {
+    closing = true;
+    return;
+  }
+  closing = false;
   if (signingIn) cancelSignIn();
   viato.send("closePanel");
 }
