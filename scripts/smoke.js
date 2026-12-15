@@ -305,6 +305,11 @@ const opened = [];
     true,
   );
   fs.writeFileSync = keep;
+  // Once that same setting saves, the warning is gone.
+  await run(settings, '$("fast").click()');
+  await until(settings, '$("saved").textContent === "Saved" && !unseen.size');
+  await run(settings, '$("fast").click()');
+  await until(settings, "!dirty.size && !saveTimer");
   // Closing the window from the system saves what was just changed first.
   await run(settings, '$("slow").click()');
   settings.close();

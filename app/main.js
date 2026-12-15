@@ -1,5 +1,6 @@
 const {
   app,
+  autoUpdater,
   BrowserWindow,
   globalShortcut,
   dialog,
@@ -100,11 +101,7 @@ const updates = new Updates({
   shell,
   Notification,
   busy: () => busy || voice,
-  beforeRestart: () => {
-    stop();
-    // Installing an update closes the windows before the app says it quits.
-    quitting = true;
-  },
+  beforeRestart: () => stop(),
   progress: (text) => {
     tray?.setToolTip(text || (voice ? listeningTip() : name));
     if (panel && !panel.isDestroyed())
@@ -1323,6 +1320,9 @@ else
   });
 app.on("window-all-closed", () => {});
 app.on("before-quit", () => (quitting = true));
+// An update that is really being installed closes the windows first. One that
+// fails never gets here, and the app carries on as before.
+autoUpdater.on("before-quit-for-update", () => (quitting = true));
 app.on("will-quit", () => {
   live?.close();
   pairing.cancel();

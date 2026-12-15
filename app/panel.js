@@ -288,7 +288,9 @@ async function checkAccess(names) {
     checking = false;
     $("checkAll").disabled = $("permNext").disabled = false;
     await refreshPermissions();
-    if (errors.length) problem(where, errors.filter(Boolean).join(" "));
+    // A check that was called off has nothing more to say.
+    if (errors.length && run === accessRun)
+      problem(where, errors.filter(Boolean).join(" "));
   }
 }
 for (const name of ["input", "screen", "mic"])
@@ -335,9 +337,9 @@ $("signOut").onclick = async () => {
   }
 };
 let saveTimer;
-// Counts changes, and remembers a failed save the person may not have seen.
+// Counts changes, and remembers which ones failed to save and still have.
 let edits = 0;
-let unseen = false;
+const unseen = new Set();
 let told = -1;
 let leaving = false;
 let accessRun = 0;
@@ -378,11 +380,13 @@ async function saveEdits() {
     for (const [name, edit] of sent)
       if (dirty.get(name) === edit) dirty.delete(name);
     apply(next);
-    // An earlier failure stays on screen until the person has seen it.
-    if (!unseen) {
+    // A failure stays on screen until that same setting is saved after all.
+    for (const name of sent.keys()) unseen.delete(name);
+    if (!unseen.size) {
+      $("saved").classList.remove("bad");
       $("saved").textContent = "Saved";
       setTimeout(() => {
-        if (!unseen) $("saved").textContent = "";
+        if (!unseen.size) $("saved").textContent = "";
       }, 1600);
     }
     return true;
@@ -392,7 +396,7 @@ async function saveEdits() {
     for (const [name, edit] of sent)
       if (name !== "preferences" && dirty.get(name) === edit)
         dirty.delete(name);
-    unseen = true;
+    for (const name of sent.keys()) unseen.add(name);
     apply(await viato.invoke("settings").catch(() => prefs));
     $("saved").classList.add("bad");
     $("saved").textContent =
@@ -405,7 +409,9 @@ function save(name) {
   // A fresh entry each time, so an older save never settles a newer choice.
   dirty.set(name, { value: fields[name]() });
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(saveNow, 350);
+  // Protection takes effect at once. The rest waits for a pause in typing.
+  if (name === "confirm") saveNow();
+  else saveTimer = setTimeout(saveNow, 350);
 }
 for (const name of ["language", "slow", "fast", "confirm", "autoListen"])
   $(name).onchange = () => save(name);
@@ -454,11 +460,11 @@ async function close() {
   }
   // Anything that failed since Settings opened is shown before they close.
   // Asking again closes.
-  if (unseen && told !== edits) {
+  if (unseen.size && told !== edits) {
     told = edits;
     return;
   }
-  unseen = false;
+  unseen.clear();
   $("saved").textContent = "";
   $("saved").classList.remove("bad");
   if (signingIn) cancelSignIn();
