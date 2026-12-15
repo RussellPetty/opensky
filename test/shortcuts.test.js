@@ -1,6 +1,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { local, LocalCommands, validate } = require("../app/commands");
+const {
+  local,
+  LocalCommands,
+  validate,
+  validChord,
+} = require("../app/commands");
 const { chord } = require("../app/linux");
 const { SuperAgent } = require("../app/super-agent");
 
@@ -78,7 +83,8 @@ test("navigation, selection and formatting send chords supported by each platfor
         input,
       );
       if (platform === "linux") chord(step.text);
-      validate([step]);
+      // Every built-in shortcut is one the driver for that platform can send.
+      assert.ok(validChord(step.text, platform), step.text + " on " + platform);
     }
   }
   assert.equal(local("tab 10"), undefined);

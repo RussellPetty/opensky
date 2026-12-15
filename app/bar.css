@@ -230,3 +230,13 @@ main {
   font-size: 12px;
   font-weight: 600;
 }
+#approveSaid,
+#approveSteps {
+  max-height: 150px;
+  overflow-y: auto;
+  user-select: text;
+}
+#approveSteps li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

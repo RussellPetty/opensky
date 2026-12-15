@@ -168,7 +168,15 @@ async function refreshProfile(force = false) {
     // An answer for a key that has since been replaced says nothing about now.
     if (readKey(config, safeStorage) !== key) return publish();
     if (!profile) signOutLocally();
-    else write({ ...config, profile });
+    else {
+      const was = ready();
+      write({ ...config, profile });
+      // The agent went away: nothing may keep running for this account.
+      if (was && !ready()) {
+        stop();
+        bar.hide();
+      }
+    }
   } catch {
     // Offline. Keep showing the last known account.
   }
@@ -176,8 +184,8 @@ async function refreshProfile(force = false) {
 }
 // Everything tied to the account goes with it, so the next person to sign in
 // on this computer starts clean.
-function signOutLocally() {
-  const next = { ...config };
+function withoutAccount(current) {
+  const next = { ...current };
   for (const key of [
     "secret",
     "secretOrigin",
@@ -186,9 +194,13 @@ function signOutLocally() {
     "onboarded",
     "autoListen",
     "fast",
+    "confirm",
   ])
     delete next[key];
-  write(next);
+  return next;
+}
+function signOutLocally() {
+  write(withoutAccount(config));
   stop();
   ui("clear");
 }
@@ -203,7 +215,11 @@ handle("signIn", PANEL, async () => {
   try {
     // Cancelled, retried or superseded while the browser was open.
     if (attempt !== signInAttempt) throw Error("Sign-in cancelled.");
-    write({ ...storeKey(config, key, safeStorage), profile });
+    // A new sign-in never inherits another account's instructions or setup,
+    // however the previous one ended.
+    live?.close();
+    live = null;
+    write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
   } catch (e) {
     // A key that was issued but not kept must not stay valid.
     revoke(key);
@@ -319,6 +335,8 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
+  // A question still on screen is answered no.
+  if (approval) settleApproval(approval.id, false);
   ui("cancel");
   if (!overlay.isDestroyed()) {
     overlay.hide();
@@ -398,7 +416,14 @@ function arm() {
 let requestId = 0;
 const requests = new Map();
 listen("result", BAR, (_, id, value, error) => {
-  if (Number.isInteger(id)) requests.get(id)?.(value, error);
+  if (!Number.isInteger(id)) return;
+  // A screenshot is a data URL; a recording is raw bytes. Nothing else, and
+  // nothing absurdly large.
+  const image = typeof value === "string" && value.length < 30_000_000;
+  const video = value instanceof ArrayBuffer && value.byteLength < 200_000_000;
+  if (value != null && !image && !video)
+    return requests.get(id)?.(null, "Unexpected screen data.");
+  requests.get(id)?.(value, typeof error === "string" ? error : undefined);
 });
 async function media(kind, arg) {
   if (driver.hypr && kind !== "record") {
@@ -439,7 +464,7 @@ async function media(kind, arg) {
     ui("media", { id, kind, arg });
   });
 }
-function mark(s) {
+function mark(s, ttl = 7000) {
   if (!overlay.isVisible()) overlay.setBounds(primary().bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
@@ -447,7 +472,7 @@ function mark(s) {
   clearMarks = setTimeout(() => {
     overlay.hide();
     overlay.webContents.send("clear");
-  }, 7000);
+  }, ttl);
 }
 async function openProgram(name) {
   if (folders.includes(name)) {
@@ -472,49 +497,87 @@ async function openProgram(name) {
     });
   else await shell.openExternal(target);
 }
-// Actions that change something, as opposed to pointing things out.
-const changes = (s) =>
-  !["label", "box", "line", "wait", "copy_region", "record"].includes(s.action);
+// Everything except pointing things out needs a yes when approval is on:
+// input, opening apps, recording the screen and writing to the clipboard.
+const changes = (s) => !["label", "box", "line", "wait"].includes(s.action);
 const describe = (s) =>
   s.action === "type"
-    ? "type “" + s.text.slice(0, 60) + (s.text.length > 60 ? "…" : "") + "”"
+    ? "type “" + s.text + "”"
     : ["press", "open"].includes(s.action)
       ? s.action + " " + s.text
-      : s.action.replaceAll("_", " ");
-let approval;
-listen("approval", BAR, (_, ok) => approval?.(ok === true));
+      : s.action === "scroll"
+        ? "scroll " + (s.dy < 0 ? "up " : "down ") + Math.abs(s.dy)
+        : s.action === "record"
+          ? "record the screen for " + s.seconds + " seconds"
+          : s.action === "copy_region"
+            ? "copy part of the screen to the clipboard"
+            : s.action.replaceAll("_", " ");
+// One approval at a time. Each has its own id, so a late answer or an old
+// timer can never settle a newer question.
+let approval = null,
+  approvalId = 0;
+function settleApproval(id, value) {
+  if (!approval || approval.id !== id) return;
+  const { timer, resolve } = approval;
+  approval = null;
+  clearTimeout(timer);
+  ui("approve", null);
+  resolve(value);
+}
+listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
+// An identifier for the window in front, where the platform can give one
+// (Windows and X11). Null elsewhere, and then the check is skipped.
+async function frontWindow() {
+  try {
+    if (process.platform === "win32")
+      return String(require("koffi").address(driver.active()));
+    if (linux && !driver.hypr)
+      return (
+        await promisify(execFile)("xdotool", ["getactivewindow"])
+      ).stdout.trim();
+  } catch {
+    // No answer is treated as unknown.
+  }
+  return null;
+}
 // Show what is about to happen and wait for a yes. Used when the person has
 // asked to approve each action, and whenever the agent explains itself while
 // acting, which is how it asks before something that cannot be undone.
-async function approve(steps, said, token) {
-  const planned = steps.filter(changes);
-  if (!planned.length) return;
-  planned.forEach((s, i) => {
-    if (s.x != null)
-      mark({ action: "label", x: s.x, y: s.y, text: String(i + 1) });
-  });
+async function approve(plan, token) {
+  // The window the actions are meant for. If it is no longer in front after
+  // the person answers, the yes was for something else.
+  const target = bar.isFocused() ? null : await frontWindow();
+  plan.marks.forEach((s, i) =>
+    mark({ action: "label", x: s.x, y: s.y, text: String(i + 1) }, 130000),
+  );
   visibility?.restore();
   if (!bar.isVisible()) bar.showInactive();
-  ui("approve", {
-    said: String(said || "").slice(0, 600),
-    steps: planned.map(describe).slice(0, 8),
-  });
+  const id = ++approvalId;
   const ok = await new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), 120000);
-    approval = (value) => {
-      clearTimeout(timer);
-      resolve(value);
+    approval = {
+      id,
+      resolve,
+      timer: setTimeout(() => settleApproval(id, false), 120000),
     };
+    ui("approve", { id, said: plan.said, steps: plan.steps });
   });
-  approval = null;
-  ui("approve", null);
-  if (!overlay.isDestroyed()) overlay.webContents.send("clear");
+  if (!overlay.isDestroyed()) {
+    overlay.hide();
+    overlay.webContents.send("clear");
+  }
   if (token !== epoch) throw Error("Cancelled");
-  if (!ok) throw Error("Stopped · Nothing was changed");
-  await release();
-  await delay(120);
+  if (!ok) throw Error("Stopped · The remaining actions were not run");
+  if (plan.steps.length) {
+    await release();
+    await delay(120);
+    if (token !== epoch) throw Error("Cancelled");
+    const now = await frontWindow();
+    if (target && now && target !== now)
+      throw Error("Stopped · The window in front changed, so nothing was run");
+  }
 }
-async function act(steps, localOnly = false, said = "") {
+// `spoken` marks a built-in command that came from speech rather than typing.
+async function act(steps, localOnly = false, said = "", spoken = false) {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
@@ -523,13 +586,32 @@ async function act(steps, localOnly = false, said = "") {
     // Only the person can change speed, never the agent.
     if (!localOnly || steps.length !== 1) throw Error("Unsupported action");
     const fast = steps[0].text === "fast";
+    // Something heard is not proof the person meant to pay more: ask.
+    if (fast && spoken && !config.fast)
+      await approve(
+        {
+          said: "Turn on Fast mode? It uses tokens at twice the rate.",
+          steps: [],
+          marks: [],
+        },
+        token,
+      );
     write({ ...config, fast });
     publish();
     return fast
       ? "Fast mode is on. It uses tokens at twice the rate."
       : "Back to normal speed.";
   }
-  if (!localOnly && (config.confirm || said)) await approve(steps, said, token);
+  const planned = steps.filter(changes);
+  if (!localOnly && (config.confirm || said) && planned.length)
+    await approve(
+      {
+        said: String(said || "").slice(0, 2000),
+        steps: planned.map(describe),
+        marks: planned.filter((s) => s.x != null),
+      },
+      token,
+    );
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -726,6 +808,9 @@ function fail(e) {
 }
 handle("settings", BOTH, settings);
 handle("save", PANEL, (_, prefs) => {
+  // Preferences belong to an account. Nothing is kept for nobody.
+  if (!signedIn()) throw Error("Sign in to Viato first.");
+  if (!prefs || typeof prefs !== "object") throw Error("Nothing to save.");
   write({
     ...config,
     language: languageCode(prefs.language ?? config.language),
@@ -767,7 +852,7 @@ listen("closePanel", PANEL, () => {
   if (settings().onboarded) show();
 });
 listen("resize", BAR, (_, h) => {
-  if (bar.isDestroyed()) return;
+  if (bar.isDestroyed() || typeof h !== "number" || !Number.isFinite(h)) return;
   const height = Math.max(82, Math.min(420, Math.ceil(h)));
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
@@ -786,6 +871,7 @@ listen("audio", BAR, (_, bytes) => {
     live?.audio(bytes);
 });
 handle("voice", BAR, async (_, automatic = false) => {
+  if (!ready()) throw Error("Finish setting up Viato Desktop first.");
   const requested = epoch;
   if (!whisperLanguage(config.language))
     throw Error(
@@ -815,6 +901,8 @@ handle("voice", BAR, async (_, automatic = false) => {
 });
 listen("command", BAR, async (_, input) => {
   if (typeof input !== "string" || !input.trim() || input.length > 4000) return;
+  // The bar only works for a signed-in person with a Super Agent.
+  if (!ready()) return openPanel("welcome");
   const step = shortcuts.match(input, config.language);
   if (live) live.interrupt();
   else cancel();

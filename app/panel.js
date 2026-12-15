@@ -84,7 +84,13 @@ function show(name) {
 }
 // Pick up wherever this account is in setup.
 function resume() {
-  if (!prefs.signedIn) return show("signIn");
+  if (!prefs.signedIn) {
+    // A new account makes its own choices.
+    $("autoListenFirst").checked = false;
+    return show("signIn");
+  }
+  // Setup was already finished for this account: nothing to walk through.
+  if (prefs.onboarded) return view("");
   if (prefs.profile && !prefs.profile.ready) return show("agent");
   show(step === "ready" ? "ready" : "permissions");
 }
@@ -138,7 +144,8 @@ $("recheckAgent").onclick = async () => {
   $("recheckAgent").disabled = true;
   try {
     apply(await viato.invoke("account"));
-    if (prefs.profile?.ready) resume();
+    if (!prefs.signedIn) resume();
+    else if (prefs.profile?.ready) resume();
     else
       problem(
         "welcomeError",
@@ -400,15 +407,19 @@ function apply(settings) {
         : profile.tokens.toLocaleString("en-US");
   $("shortcut").textContent = settings.shortcut;
   $("pointerMode").value = settings.pointerMode;
-  $("slow").checked = settings.slow;
-  $("fast").checked = settings.fast;
-  $("confirm").checked = settings.confirm;
-  $("autoListen").checked = settings.autoListen;
+  // A choice the person has just made, and that is still being saved, is
+  // never overwritten by an account update that happened to arrive first.
+  if (!saveTimer) {
+    $("slow").checked = settings.slow;
+    $("fast").checked = settings.fast;
+    $("confirm").checked = settings.confirm;
+    $("autoListen").checked = settings.autoListen;
+  }
   $("automaticUpdates").checked = settings.automaticUpdates;
   $("updateRow").hidden = !settings.packaged;
   $("appVersion").textContent = "Viato Desktop " + settings.version;
   $("sideVersion").textContent = "Version " + settings.version;
-  if (editing !== $("preferences"))
+  if (!saveTimer && (editing !== $("preferences") || !settings.signedIn))
     $("preferences").value = settings.preferences;
   if (!$("language").options.length)
     $("language").replaceChildren(
@@ -419,7 +430,8 @@ function apply(settings) {
         return new Option(text, id);
       }),
     );
-  if (editing !== $("language")) $("language").value = settings.language;
+  if (!saveTimer && editing !== $("language"))
+    $("language").value = settings.language;
 }
 function view(name) {
   // Settings are only reachable once setup is complete.
@@ -435,6 +447,11 @@ function view(name) {
 }
 viato.on("ui", (name, data) => {
   if (name === "settings") {
+    // Signed out underneath an unsaved edit: it belonged to the old account.
+    if (prefs?.signedIn && !data.signedIn) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
     const was = prefs && [
       prefs.signedIn,
       prefs.onboarded,

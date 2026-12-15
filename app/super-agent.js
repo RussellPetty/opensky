@@ -116,7 +116,7 @@ class SuperAgent {
         if (!text) return this.done("Listening…");
         const step = this.shortcuts.match(text, this.language);
         if (step) {
-          const result = await this.act(validate([step]), true);
+          const result = await this.act(validate([step]), true, "", true);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);
           this.done(result || "Done · " + text);
@@ -170,8 +170,22 @@ class SuperAgent {
         if (turn.signal.aborted) return;
         if (!message || typeof message !== "object")
           throw Error("Your Super Agent didn’t answer. Try again.");
-        const said =
-          typeof message.content === "string" ? message.content.trim() : "";
+        // Text may come as a string or as a list of text parts. Anything else
+        // is refused: unread words must never ride along with an action.
+        let said = "";
+        if (typeof message.content === "string") said = message.content.trim();
+        else if (Array.isArray(message.content)) {
+          if (
+            message.content.some(
+              (part) => part?.type !== "text" || typeof part.text !== "string",
+            )
+          )
+            throw Error("Unsupported reply.");
+          said = message.content
+            .map((part) => part.text)
+            .join("\n")
+            .trim();
+        } else if (message.content != null) throw Error("Unsupported reply.");
         if (!message.tool_calls?.length) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           this.history = [

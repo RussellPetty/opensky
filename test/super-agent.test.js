@@ -150,7 +150,23 @@ test("pixel positions scale to the app's own range and never move to an edge", (
     );
   // A region flush with the edge is still valid after scaling.
   validate(fromPixels([{ action: "box", x: 4, y: 0, w: 1436, h: 900 }], size));
-  validate(fromPixels([{ action: "click", x: 1440, y: 900 }], size));
+  // A click has to land on a pixel; the far edge itself is outside.
+  assert.throws(
+    () => fromPixels([{ action: "click", x: 1440, y: 900 }], size),
+    /Invalid position/,
+  );
+  validate(fromPixels([{ action: "click", x: 1439, y: 899 }], size));
+  // Numbers only: nothing is coerced into a size or a position.
+  assert.throws(
+    () => fromPixels([{ action: "box", x: 1, y: 1, w: true, h: true }], size),
+    /Invalid region/,
+  );
+  assert.throws(
+    () => fromPixels([{ action: "click", x: "5", y: 5 }], size),
+    /Invalid position/,
+  );
+  assert.throws(() => fromPixels(null, size), /Unsupported/);
+  assert.throws(() => requireTargets({ steps: [] }), /Unsupported/);
   assert.deepEqual(fromPixels([{ action: "type", text: "hi" }], size), [
     { action: "type", text: "hi" },
   ]);
@@ -182,10 +198,15 @@ test("shortcuts are checked before any step of a batch runs", () => {
     "ctrl+shift+tab",
     "escape",
     "primary+.",
-    "f5",
   ])
     validate([{ action: "press", text }]);
-  for (const text of ["rm -rf /", "enter enter", "a+b+c+d+e+f+g"])
+  for (const text of [
+    "rm -rf /",
+    "enter enter",
+    "a+b+c+d+e+f+g",
+    "f5",
+    "cmd+q",
+  ])
     assert.throws(
       () => validate([{ action: "click" }, { action: "press", text }]),
       /Unsupported shortcut/,
@@ -276,6 +297,9 @@ test("speed changes are the person's: faster, and back again", () => {
   for (const text of ["normal speed", "slow down", "turn off fast mode"])
     assert.deepEqual(local(text), { action: "speed", text: "standard" }, text);
   assert.equal(local("go faster and click it"), undefined);
+  // Loose phrases are requests for the agent, not a change in what it costs.
+  for (const text of ["move faster", "work quicker", "be faster"])
+    assert.equal(local(text), undefined, text);
   assert.deepEqual(local("type faster"), { action: "type", text: "faster" });
 });
 
@@ -434,4 +458,66 @@ test("the app only ever talks to Viato, and only opens Viato pages", () => {
   assert.equal(page("tokens", {}), "https://viato.ai/settings?tab=billing");
   assert.throws(() => page("https://evil.example", {}));
   assert.throws(() => page("constructor", {}));
+});
+
+test("a reply whose text cannot be read is refused rather than acted on", async () => {
+  const call = {
+    id: "c1",
+    type: "function",
+    function: {
+      name: "desktop",
+      arguments: '{"steps":[{"action":"press","text":"enter"}]}',
+    },
+  };
+  // Text sent as parts still reaches the approval step.
+  const seen = [];
+  const parts = Response.json({
+    choices: [
+      {
+        message: {
+          content: [{ type: "text", text: "Shall I send it?" }],
+          tool_calls: [call],
+        },
+      },
+    ],
+  });
+  const ok = setup([parts, answer("Sent.")], {
+    act: async (steps, localOnly, said) => (seen.push(said), ""),
+  });
+  await ok.client.ask("send");
+  assert.deepEqual(seen, ["Shall I send it?"]);
+  for (const content of [
+    [{ type: "image_url", image_url: { url: "x" } }],
+    { text: "hi" },
+    7,
+  ]) {
+    const reply = Response.json({
+      choices: [{ message: { content, tool_calls: [call] } }],
+    });
+    const { client, events } = setup([reply], { act: assert.fail });
+    await client.ask("send");
+    assert.match(events.at(-1)[1], /Unsupported reply/);
+  }
+});
+
+test("a spoken command is marked as spoken, so a change in cost can be confirmed", async () => {
+  const calls = [];
+  const client = new SuperAgent(
+    "vsd.key",
+    {
+      origin: "https://viato.test",
+      arm() {},
+      cancel() {},
+      status() {},
+      done() {},
+      error: assert.fail,
+      frame: assert.fail,
+      act: async (...args) => (calls.push(args), ""),
+    },
+    async () => Response.json({ text: "Go faster." }),
+  );
+  await client.ask(null, "data:audio/wav;base64,YXVkaW8=");
+  assert.deepEqual(calls, [
+    [[{ action: "speed", text: "fast" }], true, "", true],
+  ]);
 });

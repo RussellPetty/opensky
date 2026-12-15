@@ -5,7 +5,9 @@ let voice = false,
   busy = false,
   stream,
   context,
-  starting = false,
+  starting = null,
+  shown = 0,
+  approvalId = 0,
   recorder,
   display,
   opening,
@@ -97,9 +99,12 @@ function fail(e) {
 input.oninput = refresh;
 $("dismiss").onclick = () => status("");
 $("gear").onclick = () => viato.send("panel");
-// The screen is captured only while a request needs it.
+// The screen is captured only while a request needs it. `shown` counts
+// captures, so one that was cancelled while it was still starting is closed
+// the moment it arrives instead of being left running.
 function dropDisplay() {
   if (recorder?.state === "recording") return;
+  shown++;
   display?.getTracks().forEach((t) => t.stop());
   display = null;
   video.srcObject = null;
@@ -108,6 +113,7 @@ function dropDisplay() {
 }
 function approval(plan) {
   $("approve").hidden = !plan;
+  approvalId = plan?.id || 0;
   if (!plan) return;
   $("approveSaid").textContent = plan.said;
   $("approveSteps").replaceChildren(
@@ -117,12 +123,14 @@ function approval(plan) {
       return item;
     }),
   );
-  $("approveYes").focus();
+  // The safe answer has the focus, so a stray Enter never says yes.
+  $("approveNo").focus();
 }
-$("approveYes").onclick = () => viato.send("approval", true);
-$("approveNo").onclick = () => viato.send("approval", false);
+$("approveYes").onclick = () => viato.send("approval", approvalId, true);
+$("approveNo").onclick = () => viato.send("approval", approvalId, false);
 function release() {
   version++;
+  shown++;
   if (recorder?.state === "recording") recorder.stop();
   display?.getTracks().forEach((t) => t.stop());
   display = null;
@@ -137,6 +145,8 @@ function reset() {
   stream?.getTracks().forEach((t) => t.stop());
   stream = null;
   voice = busy = false;
+  // A start that is still waiting on a permission prompt no longer counts.
+  starting = null;
   refresh();
 }
 async function startVoice(automatic) {
@@ -184,7 +194,7 @@ $("command").onsubmit = async (e) => {
 async function beginVoice(automatic = false) {
   // One start at a time, so every microphone that opens is one Stop closes.
   if (starting || voice) return;
-  starting = true;
+  const mine = (starting = {});
   const requested = version;
   try {
     await startVoice(automatic);
@@ -195,7 +205,7 @@ async function beginVoice(automatic = false) {
     viato.send("stop");
     setTimeout(() => fail(e), 60);
   } finally {
-    starting = false;
+    if (starting === mine) starting = null;
   }
 }
 $("stop").onclick = () => viato.send("stop");
@@ -205,22 +215,28 @@ document.onkeydown = (e) => {
 };
 function capture() {
   if (opening) return opening;
-  const v = version;
+  const mine = shown;
   opening = (async () => {
     const s = await navigator.mediaDevices.getDisplayMedia({
       video: { frameRate: 24 },
       audio: false,
     });
-    if (v !== version) {
+    const stale = () => {
+      if (mine === shown) return false;
       s.getTracks().forEach((t) => t.stop());
-      throw Error("Cancelled");
-    }
+      return true;
+    };
+    if (stale()) throw Error("Cancelled");
     display = s;
     s.getVideoTracks()[0].onended = () => {
       if (s === display) viato.send("stop");
     };
     video.srcObject = s;
     await video.play();
+    if (stale()) {
+      if (display === s) display = null;
+      throw Error("Cancelled");
+    }
   })();
   return opening;
 }
@@ -228,8 +244,11 @@ const frameCanvas = document.createElement("canvas");
 async function media(kind, arg) {
   await capture();
   if (kind === "record") {
+    const mine = shown;
     const parts = [];
     const blob = await new Promise((resolve, reject) => {
+      // Stop may have arrived while the screen was being opened.
+      if (mine !== shown || !display) return reject(Error("Cancelled"));
       recorder = new MediaRecorder(display, { mimeType: "video/webm" });
       const current = recorder;
       current.ondataavailable = (e) => parts.push(e.data);

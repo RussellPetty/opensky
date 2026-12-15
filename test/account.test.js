@@ -109,26 +109,35 @@ test("a response that is not a Viato device key is never stored", async () => {
   assert.throws(() => storeKey({}, "sk-something-else", storage), /Unexpected/);
 });
 
-test("the key is kept encrypted, tied to the server that issued it", () => {
-  const saved = storeKey({ slow: true }, key, storage, here);
+test("the key is kept encrypted together with the server that issued it", () => {
+  const saved = storeKey(
+    { slow: true, secretOrigin: "legacy" },
+    key,
+    storage,
+    here,
+  );
   assert.equal(saved.slow, true);
+  assert.equal(saved.secretOrigin, undefined);
   assert.ok(!JSON.stringify(saved).includes("b".repeat(64)));
   assert.equal(readKey(saved, storage, here), key);
-  // A key issued by one server is never read for, or sent to, another.
+  // A key issued by one server is never read for, or sent to, another, and
+  // editing the preferences file cannot change which server that is.
   assert.equal(readKey(saved, storage, "http://127.0.0.1:8787"), "");
-  assert.equal(readKey({ secret: saved.secret }, storage, here), "");
-  assert.equal(readKey({}, storage, here), "");
   assert.equal(
     readKey(
-      {
-        secret: Buffer.from("enc:garbage").toString("base64"),
-        secretOrigin: here,
-      },
+      { ...saved, secretOrigin: "http://127.0.0.1:8787" },
       storage,
-      here,
+      "http://127.0.0.1:8787",
     ),
     "",
   );
+  // A key saved without its server (an older format) counts as signed out.
+  const legacy = {
+    secret: storage.encryptString(key).toString("base64"),
+    secretOrigin: here,
+  };
+  assert.equal(readKey(legacy, storage, here), "");
+  assert.equal(readKey({}, storage, here), "");
   assert.equal(
     readKey(
       saved,
@@ -152,6 +161,55 @@ test("the key is kept encrypted, tied to the server that issued it", () => {
       ),
     /key store/,
   );
+});
+
+test("cancelling before the browser opens never opens it", async () => {
+  let opened = 0;
+  const pairing = new Pairing({
+    origin: "http://127.0.0.1:9",
+    open: async () => opened++,
+  });
+  const first = assert.rejects(pairing.start(2000), /cancelled/);
+  pairing.cancel();
+  await first;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(opened, 0);
+});
+
+test("a key issued after cancelling is handed back even over a real connection", async () => {
+  const http = require("node:http");
+  const seen = [];
+  let answer;
+  const server = http.createServer((req, res) => {
+    seen.push(req.method + " " + req.url);
+    if (req.url === "/api/desktop/token") {
+      // The key exists as soon as the request arrives; the reply is slow.
+      answer = () => res.end(JSON.stringify({ key }));
+      return;
+    }
+    res.end("{}");
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const pairing = new Pairing({
+    origin,
+    open: async (url) => {
+      const u = new URL(url);
+      await fetch(
+        `http://127.0.0.1:${u.searchParams.get("port")}/callback?code=${"c".repeat(30)}&state=${u.searchParams.get("state")}`,
+      );
+    },
+  });
+  const failed = assert.rejects(pairing.start(3000), /cancelled/);
+  while (!answer) await new Promise((r) => setTimeout(r, 5));
+  pairing.cancel();
+  answer();
+  await failed;
+  for (let i = 0; i < 100 && !seen.includes("DELETE /api/desktop/session"); i++)
+    await new Promise((r) => setTimeout(r, 10));
+  server.closeAllConnections();
+  server.close();
+  assert.ok(seen.includes("DELETE /api/desktop/session"));
 });
 
 test("cancelling during the code exchange signs nobody in and hands the key back", async () => {

@@ -121,6 +121,8 @@ class Pairing {
           }
         });
         server.listen(0, "127.0.0.1", () => {
+          // Cancelled before the port was ready: no browser tab is opened.
+          if (signal.aborted) return;
           const query = new URLSearchParams({
             challenge,
             state,
@@ -136,7 +138,9 @@ class Pairing {
       const res = await this.request(this.origin + "/api/desktop/token", {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+        // Not cancellable: once the code is sent, Viato may issue a key, and
+        // the app must see it to hand it back if sign-in was cancelled.
+        signal: AbortSignal.timeout(20000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, verifier }),
       });
@@ -210,25 +214,33 @@ async function revoke(key, request = fetch, origin = viatoOrigin()) {
 }
 
 // The key is encrypted by the operating system for this user and kept in the
-// app's preferences file, together with the server that issued it. A key is
-// only ever sent back to that server.
+// app's preferences file. The server that issued it is encrypted with it, and
+// a key is only ever sent back to that server.
 function storeKey(config, key, storage, origin = viatoOrigin()) {
   if (!keyPattern.test(key)) throw Error("Unexpected sign-in response.");
   if (!storage.isEncryptionAvailable())
     throw Error(
       "Unlock your system key store, then sign in again. Viato Desktop keeps your sign-in there.",
     );
+  const { secretOrigin, ...rest } = config;
   return {
-    ...config,
-    secret: storage.encryptString(key).toString("base64"),
-    secretOrigin: origin,
+    ...rest,
+    secret: storage
+      .encryptString(JSON.stringify({ v: 1, origin, key }))
+      .toString("base64"),
   };
 }
 function readKey(config, storage, origin = viatoOrigin()) {
-  if (!config.secret || config.secretOrigin !== origin) return "";
+  if (!config.secret) return "";
   try {
-    const key = storage.decryptString(Buffer.from(config.secret, "base64"));
-    return keyPattern.test(key) ? key : "";
+    const saved = JSON.parse(
+      storage.decryptString(Buffer.from(config.secret, "base64")),
+    );
+    return saved?.v === 1 &&
+      saved.origin === origin &&
+      keyPattern.test(saved.key)
+      ? saved.key
+      : "";
   } catch {
     return "";
   }

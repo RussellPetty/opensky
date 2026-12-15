@@ -177,7 +177,12 @@ const opened = [];
     server.state.script.push("Quick answer.");
     await run(bar, 'input.value="What is this?"; $("command").requestSubmit()');
     await until(bar, '$("answer").textContent==="Quick answer."');
-    assert.equal(JSON.parse(server.state.requests.at(-1).body).fast, true);
+    assert.equal(
+      JSON.parse(
+        server.state.requests.findLast((r) => r.path.includes("/chat/")).body,
+      ).fast,
+      true,
+    );
     await run(bar, 'input.value="normal speed"; $("command").requestSubmit()');
     await until(bar, '$("fast").hidden');
     console.log("Fast mode switched by command");
@@ -187,21 +192,18 @@ const opened = [];
     const asked = server.state.requests.length;
     server.state.script.push({
       say: "I’ll send this email now.",
-      steps: [{ action: "press", text: "shift" }],
+      steps: [{ action: "press", text: "tab" }],
     });
     await run(bar, 'input.value="Send it"; $("command").requestSubmit()');
     await until(
       bar,
       '!$("approve").hidden && $("approveSaid").textContent.includes("send this email")',
     );
-    assert.equal(
-      await run(bar, '$("approveSteps").textContent'),
-      "press shift",
-    );
+    assert.equal(await run(bar, '$("approveSteps").textContent'), "press tab");
     await run(bar, '$("approveNo").click()');
     await until(
       bar,
-      '$("approve").hidden && $("answer").textContent.includes("Nothing was changed")',
+      '$("approve").hidden && $("answer").textContent.includes("were not run")',
     );
     assert.equal(
       server.state.requests
@@ -210,6 +212,23 @@ const opened = [];
       1,
     );
     console.log("Approval was asked and declined");
+
+    // Saying yes runs the step and the request carries on.
+    server.state.script.push(
+      {
+        say: "I’ll move to the next field.",
+        steps: [{ action: "press", text: "tab" }],
+      },
+      "Moved on.",
+    );
+    await run(bar, 'input.value="Next field"; $("command").requestSubmit()');
+    await until(bar, '!$("approve").hidden');
+    await run(bar, '$("approveYes").click()');
+    await until(
+      bar,
+      '$("approve").hidden && $("answer").textContent==="Moved on."',
+    );
+    console.log("Approval was given and the step ran");
 
     // Out of tokens: a clear message and a button to fix it.
     server.state.status = 402;

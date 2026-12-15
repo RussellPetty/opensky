@@ -21,7 +21,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 - Move the mouse, type, or press <kbd>Esc</kbd> and the agent pauses. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
 - **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
-- Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks and keystrokes and approve it first.
+- Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes and approve it first. If a different window has come to the front by the time you answer, nothing is run (Windows and Linux).
 - Whenever the agent explains what it is about to do while doing it, for example before sending, buying or deleting, the app stops and asks you, whatever that setting says.
 - A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 
@@ -49,7 +49,7 @@ Short commands work in many languages. Pick yours in **Settings → Preferences 
 
 The app is free. A request uses your Super Agent's tokens at the same per-token rates as its messages, and a typical step (one screenshot in, one action out) costs a small fraction of a token. Small amounts add up in the background and appear on your Viato usage as one “Super Agent desktop use” line at a time. Your balance is shown in the bar and under **Settings → Account**, with a link to add more.
 
-**Fast mode** answers about twice as fast and uses tokens at twice the rate, the same as Fast mode for your Super Agent in Viato. Say or type “go faster” to turn it on and “normal speed” to turn it off, or use **Settings → Preferences**.
+**Fast mode** answers about twice as fast and uses tokens at twice the rate, the same as Fast mode for your Super Agent in Viato. Type or say “go faster” to turn it on and “normal speed” to turn it off, or use **Settings → Preferences**. When you say it out loud the app asks you to confirm first, because it changes what requests cost.
 
 ## Settings
 

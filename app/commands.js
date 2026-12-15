@@ -57,9 +57,7 @@ function local(input, language, platform = process.platform) {
   if (text === "click") return { action: "click" };
   // Speed is the person's choice: it changes what a request costs.
   if (
-    /^(?:go |be |work |move )?(?:faster|quicker|fast mode|speed up)$/.test(
-      text,
-    ) ||
+    /^(?:go faster|faster|fast mode|speed up)$/.test(text) ||
     /^(?:turn on |use )fast mode$/.test(text)
   )
     return { action: "speed", text: "fast" };
@@ -163,28 +161,35 @@ const tool = {
 // pixels than on a 0 to 1000 scale, so Viato asks it for pixels and the app
 // converts. Everything after this point uses the 0 to 1000 scale.
 // Positions outside the screenshot are refused, never moved to the nearest
-// edge: a wrong target must not become a click somewhere else.
+// edge: a wrong target must not become a click somewhere else. A point must
+// be on a pixel; a region may reach the far edge.
 function fromPixels(steps, size) {
-  if (!Array.isArray(steps)) return steps;
-  const inside = (value, total) =>
-    Number.isFinite(value) && value >= 0 && value <= total;
+  if (!Array.isArray(steps)) throw Error("Unsupported tool request.");
+  const number = (value) => typeof value === "number" && Number.isFinite(value);
   return steps.map((s) => {
-    if (!s || typeof s !== "object") return s;
+    if (!s || typeof s !== "object" || Array.isArray(s))
+      throw Error("Unsupported action");
     const out = { ...s };
     const hasPoint = s.x != null || s.y != null;
+    const hasSize = s.w != null || s.h != null;
     if (hasPoint) {
-      if (!inside(s.x, size.width) || !inside(s.y, size.height))
+      if (!number(s.x) || !number(s.y) || s.x < 0 || s.y < 0)
+        throw Error("Invalid position");
+      const edge = hasSize ? 0 : 1;
+      if (s.x > size.width - edge || s.y > size.height - edge)
         throw Error("Invalid position");
       out.x = (s.x / size.width) * 1000;
       out.y = (s.y / size.height) * 1000;
     }
-    if (s.w != null || s.h != null) {
+    if (hasSize) {
       if (
         !hasPoint ||
-        !(s.w > 0) ||
-        !(s.h > 0) ||
-        !inside(s.x + s.w, size.width) ||
-        !inside(s.y + s.h, size.height)
+        !number(s.w) ||
+        !number(s.h) ||
+        s.w <= 0 ||
+        s.h <= 0 ||
+        s.x + s.w > size.width ||
+        s.y + s.h > size.height
       )
         throw Error("Invalid region");
       // Scale the far corner, so a region flush with the edge stays inside.
@@ -197,6 +202,7 @@ function fromPixels(steps, size) {
 // The agent must say where it clicks. Only a typed "click" may use the
 // pointer's current position.
 function requireTargets(steps) {
+  if (!Array.isArray(steps)) throw Error("Unsupported tool request.");
   for (const s of steps)
     if (
       ["click", "double_click", "right_click", "move"].includes(s?.action) &&
@@ -231,7 +237,10 @@ function jpegSize(url) {
       marker <= 0xcf &&
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
-      if (length < 7) return null;
+      // Precision, height, width, component count, then 3 bytes per component.
+      if (length < 8) return null;
+      const components = data[i + 9];
+      if (!components || length !== 8 + components * 3) return null;
       const height = data.readUInt16BE(i + 5);
       const width = data.readUInt16BE(i + 7);
       return width && height ? { width, height } : null;
@@ -240,9 +249,44 @@ function jpegSize(url) {
   }
   return null;
 }
-// One key, optionally with modifiers. Checked before any step of a batch runs.
-const chordPattern =
-  /^(?:(?:primary|ctrl|control|cmd|command|alt|option|shift|meta|super)\s*\+\s*){0,4}(?:[a-z0-9]{1,12}|[^\sa-z0-9+]|\+)$/i;
+// One key, optionally with modifiers, and only keys the input driver for
+// this platform can press. Checked before any step of a batch runs, so a
+// batch never stops halfway on a shortcut it could not send.
+const chordModifiers = ["primary", "ctrl", "alt", "shift", "meta"];
+const namedKeys = [
+  "enter",
+  "tab",
+  "backspace",
+  "space",
+  "escape",
+  "delete",
+  "home",
+  "end",
+  "left",
+  "up",
+  "down",
+  "right",
+  "pageup",
+  "pagedown",
+  "-",
+  "=",
+  ",",
+  ".",
+  "/",
+];
+function validChord(value, platform = process.platform) {
+  if (typeof value !== "string" || value.length > 60) return false;
+  const parts = value
+    .toLowerCase()
+    .split("+")
+    .map((part) => part.trim());
+  const key = parts.pop();
+  if (parts.length > 4 || parts.some((k) => !chordModifiers.includes(k)))
+    return false;
+  if (/^[a-z0-9]$/.test(key) || namedKeys.includes(key)) return true;
+  // Mac and Windows can also press a modifier on its own, and brackets.
+  return platform !== "linux" && [...chordModifiers, "[", "]"].includes(key);
+}
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw Error(`Expected 1–${maxSteps} actions`);
@@ -258,7 +302,7 @@ function validate(steps) {
       throw Error("Invalid text");
     if (a === "open" && !appNames.includes(s.text))
       throw Error("Unsupported app");
-    if (a === "press" && !chordPattern.test(s.text.trim()))
+    if (a === "press" && !validChord(s.text))
       throw Error("Unsupported shortcut");
     if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
       throw Error("Invalid scroll amount");
@@ -294,6 +338,7 @@ module.exports = {
   tool,
   fromPixels,
   requireTargets,
+  validChord,
   jpegSize,
   maxSteps,
 };

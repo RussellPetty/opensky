@@ -8,7 +8,8 @@ Viato Desktop can click and type in apps with your desktop permissions. A model 
 
 - Every action is checked before it runs: only the listed kinds of action, positions inside the screenshot, known apps, single keyboard shortcuts.
 - If the agent explains what it is doing while it acts, the app stops and asks you before anything happens.
-- With **Ask before it acts** on (Settings → Preferences), every set of clicks and keystrokes waits for your OK.
+- With **Ask before it acts** on (Settings → Preferences), every set of clicks, keystrokes, app launches, screen recordings and clipboard changes waits for your OK, with the full text it would type. On Windows and Linux the app also checks that the same window is still in front after you answer; on Mac it cannot, so answer from the app you were in.
+- Turning on Fast mode by voice asks you first, because it doubles what requests cost.
 
 Keep private windows closed and watch each action. For anything that matters, turn **Ask before it acts** on.
 
