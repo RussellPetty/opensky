@@ -305,6 +305,19 @@ const opened = [];
     true,
   );
   fs.writeFileSync = keep;
+  // Closing the window from the system saves what was just changed first.
+  await run(settings, '$("slow").click()');
+  settings.close();
+  for (let i = 0; i < 40 && settings.isVisible(); i++) await wait(50);
+  if (settings.isVisible()) settings.close();
+  for (let i = 0; i < 40 && settings.isVisible(); i++) await wait(50);
+  assert.equal(settings.isDestroyed(), false);
+  assert.equal(settings.isVisible(), false);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).slow, true);
+  await run(bar, '$("gear").click()');
+  await find("panel.html");
+  await run(settings, '$("slow").click()');
+  await until(settings, "!dirty.size && !saveTimer");
   assert.ok(!JSON.parse(fs.readFileSync(file, "utf8")).fast);
 
   // An account update that lands while a choice is being saved never undoes it.

@@ -100,7 +100,11 @@ const updates = new Updates({
   shell,
   Notification,
   busy: () => busy || voice,
-  beforeRestart: () => stop(),
+  beforeRestart: () => {
+    stop();
+    // Installing an update closes the windows before the app says it quits.
+    quitting = true;
+  },
   progress: (text) => {
     tray?.setToolTip(text || (voice ? listeningTip() : name));
     if (panel && !panel.isDestroyed())
@@ -243,6 +247,11 @@ function signOutLocally() {
   }
   stop();
   ui("clear");
+  if (stuck) {
+    // The person has to know, even when nobody pressed Sign out.
+    bar.hide();
+    openPanel("welcome");
+  }
 }
 let signInAttempt = 0;
 // Counts sign-ins and sign-outs, so a setting saved for one account can never
@@ -303,6 +312,10 @@ let panelScreenUntil = 0;
 const endPanelChecks = () => (panelMicUntil = panelScreenUntil = 0);
 handle("permissions", PANEL, async (_, action) => {
   // The panel is about to try the microphone. Allow that, briefly.
+  if (action === "done") {
+    endPanelChecks();
+    return permissionState();
+  }
   if (action === "try-mic") {
     panelMicUntil = Date.now() + 15000;
     return permissionState();
@@ -744,8 +757,8 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     if (!expected) return false;
     return (await frontWindow()) !== expected;
   };
-  // Opening an app needs no window to be in front.
-  if (planned.length && planned[0].action !== "open" && (await moved()))
+  // Only opening apps needs no particular window to be in front.
+  if (planned.some((s) => s.action !== "open") && (await moved()))
     return "Not done: a different window came to the front first. Look at the new screen before deciding what to do.";
   const stoppedEarly =
     "Stopped partway: a different window came to the front. Look at the new screen before continuing.";
@@ -1011,6 +1024,7 @@ handle("finish", PANEL, (_, listen) => {
   if (!signedIn()) throw Error("Sign in to Viato first.");
   if (!config.profile?.ready)
     throw Error("Create your Super Agent in Viato first.");
+  endPanelChecks();
   write({ ...config, onboarded: true });
   const state = publish();
   panel?.hide();
@@ -1150,6 +1164,13 @@ function openPanel(view = "") {
       panel.show();
       panel.focus();
     });
+    // Closing from the taskbar, dock or keyboard goes the same way as the
+    // window's own button, so nothing just changed is lost.
+    panel.on("close", (event) => {
+      if (quitting || panel.webContents.isCrashed()) return;
+      event.preventDefault();
+      panel.webContents.send("ui", "close");
+    });
     panel.on("closed", () => {
       cancelSignIn();
       panel = null;
@@ -1163,6 +1184,7 @@ function openPanel(view = "") {
   refreshProfile();
 }
 let panelView = "";
+let quitting = false;
 handle("view", PANEL, () => panelView);
 if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
   app.quit();
@@ -1290,6 +1312,7 @@ else
     );
     bar.once("ready-to-show", open);
     bar.on("closed", () => {
+      quitting = true;
       disarm();
       clearTimeout(clearMarks);
       live?.close();
@@ -1299,6 +1322,7 @@ else
     refreshProfile(true);
   });
 app.on("window-all-closed", () => {});
+app.on("before-quit", () => (quitting = true));
 app.on("will-quit", () => {
   live?.close();
   pairing.cancel();

@@ -91,7 +91,7 @@ function resume() {
     if (prefs.stuck)
       problem(
         "welcomeError",
-        "Your last sign-out couldn’t be saved on this computer, so it may come back the next time Viato Desktop starts. Free up space or check the folder’s permissions, then sign in and out again.",
+        "Your last sign-out couldn’t be saved on this computer, so it may come back the next time Viato Desktop starts, and “Ask before it acts” may be off. Free up space or check the folder’s permissions, then sign in and check that setting.",
       );
     return;
   }
@@ -141,7 +141,7 @@ async function signOut() {
   if (state.stuck)
     problem(
       "welcomeError",
-      "Your sign-in couldn’t be removed from this computer’s disk, so it may come back the next time Viato Desktop starts. Free up space or check the folder’s permissions, then sign out again." +
+      "Your sign-in couldn’t be removed from this computer’s disk, so it may come back the next time Viato Desktop starts, and “Ask before it acts” may be off. Free up space or check the folder’s permissions, then sign out again and check that setting." +
         (state.revoked === false
           ? " Until then, sign this computer out from the Connect page on viato.ai."
           : ""),
@@ -251,6 +251,9 @@ async function checkPermission(name) {
           ? "Allow it in System Settings, then quit and reopen Viato Desktop."
           : "Check your system’s privacy settings and try again."),
     );
+  } finally {
+    // What was allowed for this check ends with it.
+    await viato.invoke("permissions", "done").catch(() => {});
   }
 }
 async function checkAccess(names) {
@@ -335,6 +338,7 @@ let saveTimer;
 // Counts changes, and remembers a failed save the person may not have seen.
 let edits = 0;
 let unseen = false;
+let told = -1;
 let leaving = false;
 let accessRun = 0;
 // Settings the person has changed that are not safely stored yet. Only these
@@ -353,9 +357,14 @@ function forgetEdits() {
   saveTimer = null;
   dirty.clear();
 }
-async function saveNow() {
+// One save at a time, each finished, with any failure shown, before the next.
+let saving = Promise.resolve(true);
+function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
+  return (saving = saving.then(saveEdits));
+}
+async function saveEdits() {
   if (!dirty.size) return true;
   const sent = new Map(dirty);
   try {
@@ -383,8 +392,8 @@ async function saveNow() {
     for (const [name, edit] of sent)
       if (name !== "preferences" && dirty.get(name) === edit)
         dirty.delete(name);
-    apply(await viato.invoke("settings").catch(() => prefs));
     unseen = true;
+    apply(await viato.invoke("settings").catch(() => prefs));
     $("saved").classList.add("bad");
     $("saved").textContent =
       "Not saved. " + reason(e) + " The settings shown are the ones in force.";
@@ -445,10 +454,11 @@ async function close() {
   }
   // Anything that failed since Settings opened is shown before they close.
   // Asking again closes.
-  if (unseen) {
-    unseen = false;
+  if (unseen && told !== edits) {
+    told = edits;
     return;
   }
+  unseen = false;
   $("saved").textContent = "";
   $("saved").classList.remove("bad");
   if (signingIn) cancelSignIn();
@@ -549,6 +559,7 @@ viato.on("ui", (name, data) => {
         resume();
     }
   }
+  if (name === "close") close();
   if (name === "view" && prefs) view(data);
   if (name === "updateProgress") {
     $("checkUpdates").disabled = !!data;
