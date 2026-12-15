@@ -358,6 +358,7 @@ function forgetEdits() {
   clearTimeout(saveTimer);
   saveTimer = null;
   dirty.clear();
+  unseen.clear();
 }
 // One save at a time, each finished, with any failure shown, before the next.
 let saving = Promise.resolve(true);

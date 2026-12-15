@@ -994,6 +994,10 @@ function fail(e) {
 }
 handle("settings", BOTH, settings);
 handle("save", PANEL, (_, prefs) => {
+  // Turning on "Ask before it acts" protects the computer, not an account, so
+  // it counts even if the account is just being signed out.
+  if (prefs?.confirm === true && !config.confirm)
+    write({ ...config, confirm: true });
   // Preferences belong to an account. Nothing is kept for nobody.
   if (!signedIn()) throw Error("Sign in to Viato first.");
   if (!prefs || typeof prefs !== "object" || prefs.account !== account)
