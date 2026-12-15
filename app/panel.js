@@ -214,6 +214,7 @@ async function checkPermission(name) {
       tested.add(name);
       return;
     }
+    if (name === "mic") await viato.invoke("permissions", "try-mic");
     const sample =
       name === "mic"
         ? await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -315,8 +316,9 @@ $("signOut").onclick = async () => {
   }
 };
 let saveTimer;
-// Closing was asked for once already and a save failed.
-let closing = false;
+// Counts changes, and remembers at which one closing met a failed save.
+let edits = 0;
+let failed = -1;
 // Settings the person has changed that are not safely stored yet. Only these
 // are sent, and only these are protected from updates that arrive meanwhile.
 const dirty = new Map();
@@ -362,7 +364,7 @@ async function saveNow() {
   }
 }
 function save(name) {
-  closing = false;
+  edits++;
   dirty.set(name, fields[name]());
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 350);
@@ -397,12 +399,18 @@ $("checkUpdates").onclick = async () => {
 };
 // Nothing typed in Settings is lost by closing the window.
 async function close() {
-  // Stay open on a failed save, so the person sees it. A second try closes.
-  if (!(await saveNow()) && !closing) {
-    closing = true;
+  // Everything is saved before the window goes, including what is changed
+  // while an earlier save is still running.
+  let seen, ok;
+  do {
+    seen = edits;
+    ok = await saveNow();
+  } while (seen !== edits);
+  // Stay open on a failed save, so the person sees it. Asking again closes.
+  if (!ok && failed !== seen) {
+    failed = seen;
     return;
   }
-  closing = false;
   if (signingIn) cancelSignIn();
   viato.send("closePanel");
 }

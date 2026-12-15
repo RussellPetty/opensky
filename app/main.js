@@ -179,12 +179,11 @@ async function refreshProfile(force = false) {
   const turn = ++profileTurn;
   try {
     const profile = await me(key);
-    // Something newer is known by now: this answer is out of date.
-    if (turn !== profileTurn) return publish();
     // An answer for a key that has since been replaced says nothing about now.
     if (readKey(config, safeStorage) !== key) return publish();
+    // A loss always counts. Good news only does if nothing newer is known.
     if (!profile) signOutLocally();
-    else {
+    else if (turn === profileTurn || !profile.ready) {
       const was = ready();
       remember(profile);
       // The agent went away: nothing may keep running for this account.
@@ -221,7 +220,14 @@ function withoutAccount(current) {
 }
 function signOutLocally() {
   account++;
-  write(withoutAccount(config));
+  profileTurn++;
+  // In memory first: signed out means signed out, even if the disk is full.
+  config = withoutAccount(config);
+  try {
+    write(config);
+  } catch (e) {
+    console.warn("Could not save preferences.", e.message);
+  }
   stop();
   ui("clear");
 }
@@ -230,6 +236,7 @@ let signInAttempt = 0;
 // land on the next.
 let account = 0;
 function cancelSignIn() {
+  endPanelChecks();
   signInAttempt++;
   pairing.cancel();
 }
@@ -275,10 +282,16 @@ const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
-let panelCheckUntil = 0;
+// What a permission check in the panel may use, and until when.
+let panelMicUntil = 0;
+let panelScreenUntil = 0;
+const endPanelChecks = () => (panelMicUntil = panelScreenUntil = 0);
 handle("permissions", PANEL, async (_, action) => {
-  // Every microphone check asks for the current state first.
-  panelCheckUntil = Date.now() + 15000;
+  // The panel is about to try the microphone. Allow that, briefly.
+  if (action === "try-mic") {
+    panelMicUntil = Date.now() + 15000;
+    return permissionState();
+  }
   if (action === "input" && mac) {
     systemPreferences.isTrustedAccessibilityClient(true);
     if (!systemPreferences.isTrustedAccessibilityClient(false))
@@ -302,7 +315,7 @@ handle("permissions", PANEL, async (_, action) => {
 });
 handle("testScreen", PANEL, async () => {
   // The permission check is about to ask for the screen. Allow it briefly.
-  panelCheckUntil = Date.now() + 15000;
+  panelScreenUntil = Date.now() + 15000;
   if (driver.hypr) {
     const output = await driver.monitor();
     if (!(await driver.screenshot(output.name)).length)
@@ -578,29 +591,32 @@ function settleApproval(id, value) {
 listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
 let seenWindow = null;
 // Which window is in front, where the platform can say (Windows and X11).
-// null: this platform cannot, so the check is skipped. "none": no window has
-// the focus. "unknown": no answer this time, which never counts as a match.
+// null: this platform cannot, so the check is skipped. "unknown": no answer
+// this time, which never counts as a match.
 async function frontWindow() {
   if (process.platform === "win32") {
     try {
       const front = driver.active();
-      return front ? String(require("koffi").address(front)) : "none";
+      return front ? String(require("koffi").address(front)) : "unknown";
     } catch {
       return "unknown";
     }
   }
   if (!linux || driver.hypr) return null;
-  try {
-    const { stdout } = await promisify(execFile)(
-      "xdotool",
-      ["getactivewindow"],
-      { timeout: 1000 },
-    );
-    return stdout.trim() || "none";
-  } catch (e) {
-    // xdotool exits with an error when nothing has the focus.
-    return typeof e.code === "number" ? "none" : "unknown";
+  // Window managers that do not publish the active window still have a focus.
+  for (const ask of ["getactivewindow", "getwindowfocus"]) {
+    try {
+      const { stdout } = await promisify(execFile)("xdotool", [ask], {
+        timeout: 1000,
+      });
+      if (/^\d+$/.test(stdout.trim())) return ask + ":" + stdout.trim();
+    } catch (e) {
+      // Looking again would not help, so this ends the request.
+      if (e.code === "ENOENT")
+        throw Error("Install xdotool to use this command.");
+    }
   }
+  return "unknown";
 }
 // Show what is about to happen and wait for a yes. Used when the person has
 // asked to approve each action, and whenever the agent explains itself while
@@ -816,6 +832,11 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       observed = await check();
       if (process.platform === "win32")
         alignWindowsPointer(last, observed, screen, driver.move, mode);
+      else if (observed.x !== last.x || observed.y !== last.y)
+        // A nudge too small to count as taking over must not shift the target.
+        await driver.move(
+          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+        );
     }
     if (a.includes("click")) {
       expected = null;
@@ -909,7 +930,7 @@ function connect() {
       await settled;
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
-      const front = await frontWindow();
+      const front = await frontWindow().catch(() => "unknown");
       if (token !== epoch) return "";
       seenWindow = front;
       return media("frame");
@@ -1122,15 +1143,17 @@ else
       (contents, permission, callback, details) => {
         const from = (win) =>
           win && !win.isDestroyed() && win.webContents === contents;
-        const allowed =
-          (from(bar) && (voice || requests.size > 0)) ||
-          (from(panel) && Date.now() < panelCheckUntil);
-        const camera =
-          permission === "media" && details?.mediaTypes?.includes("video");
-        callback(
-          allowed &&
+        const camera = details?.mediaTypes?.includes("video");
+        if (permission === "media")
+          return callback(
             !camera &&
-            ["media", "display-capture"].includes(permission),
+              ((from(bar) && voice) ||
+                (from(panel) && Date.now() < panelMicUntil)),
+          );
+        callback(
+          permission === "display-capture" &&
+            ((from(bar) && requests.size > 0) ||
+              (from(panel) && Date.now() < panelScreenUntil)),
         );
       },
     );
@@ -1139,6 +1162,7 @@ else
         // The bar may capture only while a screenshot or recording is wanted,
         // and only for that one. The panel only during a permission check.
         const wanted = [...requests.keys()];
+        const until = panelScreenUntil;
         const allowed = () =>
           (!bar.isDestroyed() &&
             req.frame === bar.webContents.mainFrame &&
@@ -1146,7 +1170,8 @@ else
           (!!panel &&
             !panel.isDestroyed() &&
             req.frame === panel.webContents.mainFrame &&
-            Date.now() < panelCheckUntil);
+            panelScreenUntil === until &&
+            Date.now() < until);
         if (!allowed()) return callback({});
         try {
           const sources = await desktopCapturer.getSources({
