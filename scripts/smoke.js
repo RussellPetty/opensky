@@ -289,11 +289,21 @@ const opened = [];
     settings,
     '$("saved").textContent.includes("Not saved") && !$("fast").checked && !dirty.size',
   );
-  // Trying again and closing at once saves nothing behind the person's back.
-  await run(settings, 'close(); $("fast").click(); close()');
-  await until(settings, '$("saved").textContent.includes("Not saved")');
-  assert.equal(await run(settings, "dirty.size"), 0);
-  assert.equal(await run(settings, '$("fast").checked'), false);
+  // The failure is visible from any page, and closing shows it once more
+  // before the window goes.
+  await run(
+    settings,
+    "document.querySelector('[data-page=\"permissions\"]').click(); close()",
+  );
+  await wait(300);
+  assert.equal(settings.isVisible(), true);
+  assert.equal(
+    await run(
+      settings,
+      '$("saved").offsetParent !== null && !$("fast").checked',
+    ),
+    true,
+  );
   fs.writeFileSync = keep;
   assert.ok(!JSON.parse(fs.readFileSync(file, "utf8")).fast);
 

@@ -131,6 +131,7 @@ function settings() {
     packaged: app.isPackaged,
     automaticUpdates: !!config.automaticUpdates,
     signedIn: signedIn(),
+    stuck,
     account,
     profile: signedIn() ? config.profile || null : null,
     language: languageCode(config.language),
@@ -226,26 +227,29 @@ function signOutLocally() {
   endPanelChecks();
   // In memory first: signed out means signed out, even if the disk is full.
   config = withoutAccount(config);
-  let stored = true;
+  stuck = false;
   try {
     write(config);
   } catch {
-    // Losing the preferences beats the sign-in coming back at the next start.
+    // Take the old file away and try once more: the sign-in must not come
+    // back at the next start, and "Ask before it acts" must not be lost.
     try {
       fs.rmSync(configPath, { force: true });
+      write(config);
     } catch (e) {
-      stored = false;
-      console.warn("Could not remove the saved sign-in.", e.message);
+      stuck = true;
+      console.warn("Could not save the sign-out.", e.message);
     }
   }
   stop();
   ui("clear");
-  return stored;
 }
 let signInAttempt = 0;
 // Counts sign-ins and sign-outs, so a setting saved for one account can never
 // land on the next.
 let account = 0;
+// A sign-out that could not be written to disk, however it came about.
+let stuck = false;
 function cancelSignIn() {
   endPanelChecks();
   signInAttempt++;
@@ -279,13 +283,13 @@ handle("cancelSignIn", PANEL, () => cancelSignIn());
 handle("signOut", PANEL, async () => {
   cancelSignIn();
   const key = readKey(config, safeStorage);
-  const stored = signOutLocally();
+  signOutLocally();
   const revoked = key ? await revoke(key) : true;
   const state = publish();
   bar.hide();
   openPanel("welcome");
   // Signed out here either way. Say so if Viato could not be told.
-  return { ...state, revoked, stored };
+  return { ...state, revoked };
 });
 handle("account", PANEL, () => refreshProfile(true));
 handle("open", BOTH, (_, target) => shell.openExternal(page(target)));
@@ -740,7 +744,8 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     if (!expected) return false;
     return (await frontWindow()) !== expected;
   };
-  if (planned.length && (await moved()))
+  // Opening an app needs no window to be in front.
+  if (planned.length && planned[0].action !== "open" && (await moved()))
     return "Not done: a different window came to the front first. Look at the new screen before deciding what to do.";
   const stoppedEarly =
     "Stopped partway: a different window came to the front. Look at the new screen before continuing.";
@@ -858,17 +863,18 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       else {
         // A nudge too small to count as taking over must not shift the
         // target. Put the pointer back, then look at everything once more.
-        const off = () =>
-          Math.abs(observed.x - last.x) > 1 ||
-          Math.abs(observed.y - last.y) > 1;
-        for (let i = 0; i < 3 && off(); i++) {
+        const off = (by) =>
+          Math.abs(observed.x - last.x) > by ||
+          Math.abs(observed.y - last.y) > by;
+        for (let i = 0; i < 3 && off(0); i++) {
           await driver.move(
             mac || driver.hypr ? last : screen.dipToScreenPoint(last),
           );
           if (await moved()) return stoppedEarly;
           observed = await check();
         }
-        if (off()) throw Error("Paused · You took control");
+        // One pixel is rounding on a scaled display.
+        if (off(1)) throw Error("Paused · You took control");
       }
     }
     if (a.includes("click")) {

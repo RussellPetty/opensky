@@ -87,7 +87,13 @@ function resume() {
   if (!prefs.signedIn) {
     // A new account makes its own choices.
     $("autoListenFirst").checked = false;
-    return show("signIn");
+    show("signIn");
+    if (prefs.stuck)
+      problem(
+        "welcomeError",
+        "Your last sign-out couldn’t be saved on this computer, so it may come back the next time Viato Desktop starts. Free up space or check the folder’s permissions, then sign in and out again.",
+      );
+    return;
   }
   // Setup was already finished for this account: nothing to walk through.
   if (prefs.onboarded) return view("");
@@ -132,7 +138,7 @@ async function signOut() {
   const state = await viato.invoke("signOut");
   apply(state);
   view("welcome");
-  if (state.stored === false)
+  if (state.stuck)
     problem(
       "welcomeError",
       "Your sign-in couldn’t be removed from this computer’s disk, so it may come back the next time Viato Desktop starts. Free up space or check the folder’s permissions, then sign out again." +
@@ -250,6 +256,7 @@ async function checkPermission(name) {
 async function checkAccess(names) {
   if (checking) return;
   checking = true;
+  const run = accessRun;
   const where =
     $("window").dataset.mode === "welcome" ? "welcomeError" : "permError";
   problem(where);
@@ -257,7 +264,6 @@ async function checkAccess(names) {
   const errors = [];
   try {
     await refreshPermissions();
-    const run = accessRun;
     for (const name of names) {
       if (run !== accessRun) break;
       if (ready(name, prefs.permissions[name])) continue;
@@ -326,9 +332,9 @@ $("signOut").onclick = async () => {
   }
 };
 let saveTimer;
-// Counts changes, and remembers at which one closing met a failed save.
+// Counts changes, and remembers a failed save the person may not have seen.
 let edits = 0;
-let failed = -1;
+let unseen = false;
 let leaving = false;
 let accessRun = 0;
 // Settings the person has changed that are not safely stored yet. Only these
@@ -363,8 +369,13 @@ async function saveNow() {
     for (const [name, edit] of sent)
       if (dirty.get(name) === edit) dirty.delete(name);
     apply(next);
-    $("saved").textContent = "Saved";
-    setTimeout(() => ($("saved").textContent = ""), 1600);
+    // An earlier failure stays on screen until the person has seen it.
+    if (!unseen) {
+      $("saved").textContent = "Saved";
+      setTimeout(() => {
+        if (!unseen) $("saved").textContent = "";
+      }, 1600);
+    }
     return true;
   } catch (e) {
     // Show what is really in force. A switch must never look on when it is
@@ -373,7 +384,10 @@ async function saveNow() {
       if (name !== "preferences" && dirty.get(name) === edit)
         dirty.delete(name);
     apply(await viato.invoke("settings").catch(() => prefs));
-    $("saved").textContent = "Not saved. " + reason(e);
+    unseen = true;
+    $("saved").classList.add("bad");
+    $("saved").textContent =
+      "Not saved. " + reason(e) + " The settings shown are the ones in force.";
     return false;
   }
 }
@@ -420,24 +434,23 @@ async function close() {
   accessRun++;
   // Everything is saved before the window goes, including what is changed
   // while an earlier save is still running.
-  let seen,
-    ok = true;
+  let seen;
   try {
     do {
       seen = edits;
-      if (!(await saveNow())) ok = false;
+      await saveNow();
     } while (seen !== edits);
   } finally {
     leaving = false;
   }
-  // Stay open when anything failed, so the person sees it. Asking again closes.
-  if (!ok && failed !== seen) {
-    failed = seen;
-    if (!$("saved").textContent.startsWith("Not saved"))
-      $("saved").textContent =
-        "Not saved: one of your changes failed. The settings shown are the ones in force.";
+  // Anything that failed since Settings opened is shown before they close.
+  // Asking again closes.
+  if (unseen) {
+    unseen = false;
     return;
   }
+  $("saved").textContent = "";
+  $("saved").classList.remove("bad");
   if (signingIn) cancelSignIn();
   viato.send("closePanel");
 }
@@ -517,7 +530,10 @@ viato.on("ui", (name, data) => {
   if (name === "settings") {
     // The account changed underneath an unsaved edit: it belonged to the old
     // one.
-    if (prefs && prefs.account !== data.account) forgetEdits();
+    if (prefs && prefs.account !== data.account) {
+      forgetEdits();
+      accessRun++;
+    }
     const was = prefs && [
       prefs.signedIn,
       prefs.onboarded,

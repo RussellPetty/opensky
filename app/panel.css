@@ -652,11 +652,23 @@ textarea:focus {
   border-color: var(--green);
   box-shadow: 0 0 0 3px rgba(33, 189, 113, 0.15);
 }
+/* Shown over every settings page, whichever one the change was made on. */
 .saved {
+  position: sticky;
+  bottom: 0;
+  width: fit-content;
   margin: 10px 0 0;
-  min-height: 20px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--surface);
   font-size: 13.5px;
   color: var(--green-ink);
+}
+.saved:empty {
+  display: none;
+}
+.saved.bad {
+  color: var(--red);
 }
 .tips {
   margin-top: 22px;
