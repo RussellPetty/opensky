@@ -64,6 +64,7 @@ function findUpdate(releases, current, platform, arch) {
 
 function verifyManifest(info, target) {
   if (
+    info?.packages ||
     info?.version !== target.version ||
     !info.files?.some((f) => f.url === target.file) ||
     info.files.some(
@@ -88,6 +89,7 @@ class Updates {
     arch = process.arch,
     progress = () => {},
     engine = () => require("electron-updater").autoUpdater,
+    signed = require("../package.json").signedBuild === true,
   }) {
     Object.assign(this, {
       app,
@@ -103,6 +105,7 @@ class Updates {
       progress,
     });
     this.current = app.getVersion();
+    this.signed = signed === true;
   }
   schedule(enabled) {
     clearTimeout(this.launchTimer);
@@ -176,10 +179,12 @@ class Updates {
         return;
       }
       if (!this.ready) {
+        // Mac and Windows only install an update whose signature the system
+        // can check. An unsigned build sends people to the release page.
         const canInstall =
           this.app.isPackaged &&
           update.automatic &&
-          (this.platform !== "linux" || !!process.env.APPIMAGE);
+          (this.platform === "linux" ? !!process.env.APPIMAGE : this.signed);
         const accept = await this.confirm(
           "Viato Desktop " + update.version + " is available",
           "Current version " +
@@ -243,6 +248,8 @@ class Updates {
       engine.allowDowngrade = false;
       engine.allowPrerelease = false;
       engine.disableDifferentialDownload = true;
+      // Only the installer named in the manifest, never a separate package.
+      engine.disableWebInstaller = true;
       engine.on("download-progress", ({ percent }) =>
         this.progress("Downloading update · " + Math.round(percent) + "%"),
       );

@@ -17,6 +17,7 @@ const storage = {
   encryptString: (s) => Buffer.from("enc:" + s),
   decryptString: (b) => b.toString().replace(/^enc:/, ""),
 };
+const here = "https://viato.test";
 const key =
   "vsd." +
   Buffer.from("user_1").toString("base64url") +
@@ -108,28 +109,148 @@ test("a response that is not a Viato device key is never stored", async () => {
   assert.throws(() => storeKey({}, "sk-something-else", storage), /Unexpected/);
 });
 
-test("the key is kept encrypted and unreadable keys count as signed out", () => {
-  const saved = storeKey({ slow: true }, key, storage);
+test("the key is kept encrypted, tied to the server that issued it", () => {
+  const saved = storeKey({ slow: true }, key, storage, here);
   assert.equal(saved.slow, true);
   assert.ok(!JSON.stringify(saved).includes("b".repeat(64)));
-  assert.equal(readKey(saved, storage), key);
-  assert.equal(readKey({}, storage), "");
+  assert.equal(readKey(saved, storage, here), key);
+  // A key issued by one server is never read for, or sent to, another.
+  assert.equal(readKey(saved, storage, "http://127.0.0.1:8787"), "");
+  assert.equal(readKey({ secret: saved.secret }, storage, here), "");
+  assert.equal(readKey({}, storage, here), "");
   assert.equal(
-    readKey({ secret: Buffer.from("enc:garbage").toString("base64") }, storage),
+    readKey(
+      {
+        secret: Buffer.from("enc:garbage").toString("base64"),
+        secretOrigin: here,
+      },
+      storage,
+      here,
+    ),
     "",
   );
   assert.equal(
-    readKey(saved, {
-      ...storage,
-      decryptString: () => {
-        throw Error("locked");
+    readKey(
+      saved,
+      {
+        ...storage,
+        decryptString: () => {
+          throw Error("locked");
+        },
       },
-    }),
+      here,
+    ),
     "",
   );
   assert.throws(
-    () => storeKey({}, key, { ...storage, isEncryptionAvailable: () => false }),
+    () =>
+      storeKey(
+        {},
+        key,
+        { ...storage, isEncryptionAvailable: () => false },
+        here,
+      ),
     /key store/,
+  );
+});
+
+test("cancelling during the code exchange signs nobody in and hands the key back", async () => {
+  const revoked = [];
+  let release;
+  const pairing = new Pairing({
+    origin: "http://viato.test",
+    request: async (url, init) => {
+      if (url.endsWith("/api/desktop/session")) {
+        revoked.push(init.headers["X-Viato-Desktop-Key"]);
+        return Response.json({ ok: true });
+      }
+      await new Promise((resolve) => (release = resolve));
+      return Response.json({ key });
+    },
+    open: async (url) => {
+      const u = new URL(url);
+      await fetch(
+        `http://127.0.0.1:${u.searchParams.get("port")}/callback?code=${"c".repeat(30)}&state=${u.searchParams.get("state")}`,
+      );
+    },
+  });
+  const failed = assert.rejects(pairing.start(3000), /cancelled/);
+  while (!release) await new Promise((r) => setTimeout(r, 5));
+  pairing.cancel();
+  release();
+  await failed;
+  assert.deepEqual(revoked, [key]);
+});
+
+test("starting again does not take away the new attempt's cancel", async () => {
+  const pairing = new Pairing({
+    origin: "http://127.0.0.1:9",
+    open: async () => {},
+  });
+  const first = assert.rejects(pairing.start(5000), /cancelled/);
+  const second = pairing.start(5000);
+  await first;
+  const stopped = assert.rejects(second, /cancelled/);
+  pairing.cancel();
+  await stopped;
+});
+
+test("a malformed callback is answered with an error, not a crash", async () => {
+  const pairing = new Pairing({
+    origin: "http://viato.test",
+    open: async (url) => {
+      const port = new URL(url).searchParams.get("port");
+      for (const state of ["é".repeat(22), "x".repeat(21), "%ff".repeat(22)])
+        assert.equal(
+          (
+            await fetch(
+              `http://127.0.0.1:${port}/callback?code=${"c".repeat(30)}&state=${state}`,
+            )
+          ).status,
+          400,
+        );
+    },
+  });
+  await assert.rejects(pairing.start(500), /timed out/);
+});
+
+test("the browser page never claims sign-in finished, and sign-out reports whether Viato confirmed it", async () => {
+  const pairing = new Pairing({
+    origin: "http://viato.test",
+    request: async () => Response.json({ key }),
+    open: async (url) => {
+      const u = new URL(url);
+      const page = await (
+        await fetch(
+          `http://127.0.0.1:${u.searchParams.get("port")}/callback?code=${"c".repeat(30)}&state=${u.searchParams.get("state")}`,
+        )
+      ).text();
+      assert.match(page, /Go back to Viato Desktop/);
+      assert.doesNotMatch(page, /You’re connected/);
+    },
+  });
+  await pairing.start(3000);
+  assert.equal(
+    await revoke(key, async () => Response.json({}, { status: 200 }), here),
+    true,
+  );
+  assert.equal(
+    await revoke(key, async () => Response.json({}, { status: 401 }), here),
+    true,
+  );
+  assert.equal(
+    await revoke(key, async () => Response.json({}, { status: 500 }), here),
+    false,
+  );
+  assert.equal(
+    await revoke(
+      key,
+      async () => {
+        throw Error("offline");
+      },
+      here,
+    ),
+    false,
   );
 });
 
@@ -144,6 +265,9 @@ test("only known profile fields are shown, whatever the server sends", () => {
   assert.equal(p.email, "");
   assert.equal(p.agent, "Super Agent");
   assert.equal(p.ready, false);
+  // No agent in the reply means no agent.
+  assert.equal(profile({ agent: { name: "Ada" } }).ready, false);
+  assert.equal(profile({ agent: { name: "Ada", ready: true } }).ready, true);
   assert.equal(p.tokens, 13);
   assert.equal(p.unlimited, false);
   assert.equal(profile({}).tokens, null);

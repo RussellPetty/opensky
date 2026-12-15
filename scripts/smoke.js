@@ -168,6 +168,49 @@ const opened = [];
     assert.equal(JSON.parse(steps[1].body).task, first.task);
     console.log("Super Agent request completed");
 
+    // "Go faster" is handled here and switches later requests to Fast mode.
+    await run(bar, 'input.value="go faster"; $("command").requestSubmit()');
+    await until(
+      bar,
+      '$("answer").textContent.includes("Fast mode is on") && !$("fast").hidden',
+    );
+    server.state.script.push("Quick answer.");
+    await run(bar, 'input.value="What is this?"; $("command").requestSubmit()');
+    await until(bar, '$("answer").textContent==="Quick answer."');
+    assert.equal(JSON.parse(server.state.requests.at(-1).body).fast, true);
+    await run(bar, 'input.value="normal speed"; $("command").requestSubmit()');
+    await until(bar, '$("fast").hidden');
+    console.log("Fast mode switched by command");
+
+    // When the agent explains itself while acting, nothing happens until
+    // the person says yes. Saying no ends the request with nothing changed.
+    const asked = server.state.requests.length;
+    server.state.script.push({
+      say: "I’ll send this email now.",
+      steps: [{ action: "press", text: "shift" }],
+    });
+    await run(bar, 'input.value="Send it"; $("command").requestSubmit()');
+    await until(
+      bar,
+      '!$("approve").hidden && $("approveSaid").textContent.includes("send this email")',
+    );
+    assert.equal(
+      await run(bar, '$("approveSteps").textContent'),
+      "press shift",
+    );
+    await run(bar, '$("approveNo").click()');
+    await until(
+      bar,
+      '$("approve").hidden && $("answer").textContent.includes("Nothing was changed")',
+    );
+    assert.equal(
+      server.state.requests
+        .slice(asked)
+        .filter((r) => r.path.includes("/chat/")).length,
+      1,
+    );
+    console.log("Approval was asked and declined");
+
     // Out of tokens: a clear message and a button to fix it.
     server.state.status = 402;
     await run(

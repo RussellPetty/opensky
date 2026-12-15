@@ -199,3 +199,34 @@ main {
   color: var(--gold-ink);
   font-weight: 600;
 }
+#approve {
+  padding: 14px 18px 14px;
+  border-top: 1px solid var(--line);
+  animation: rise 0.25s var(--ease);
+}
+#approve p {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#approve p:empty {
+  display: none;
+}
+#approve ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+  color: var(--muted);
+  font-size: 14px;
+}
+#approve .row {
+  display: flex;
+  gap: 8px;
+}
+#fast {
+  padding: 1px 8px;
+  border-radius: 50px;
+  background: light-dark(rgba(253, 193, 33, 0.22), rgba(253, 193, 33, 0.18));
+  color: var(--gold-ink);
+  font-size: 12px;
+  font-weight: 600;
+}

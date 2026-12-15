@@ -10,6 +10,7 @@ viato.on("mark", (s) => {
   });
   if (s.action === "line") {
     const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    line.setAttribute("class", "shape");
     line.setAttribute("width", "100%");
     line.setAttribute("height", "100%");
     line.innerHTML =

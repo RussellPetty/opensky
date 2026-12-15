@@ -99,7 +99,8 @@ button:disabled {
   outline: 2px solid var(--green);
   outline-offset: 2px;
 }
-svg {
+/* Icons. The overlay draws its own full-size shapes. */
+svg:not(.shape) {
   width: 20px;
   height: 20px;
   fill: none;

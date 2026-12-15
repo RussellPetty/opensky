@@ -134,6 +134,9 @@
             <button type="button" class="btn secondary" id="recheckAgent">
               I’ve created it
             </button>
+            <button type="button" class="btn ghost" id="switchAccount">
+              Use a different account
+            </button>
           </div>
         </div>
 
@@ -372,6 +375,26 @@
               <option value="standard">Standard · 10 px</option>
               <option value="controller">Gamepad · 16 px</option>
             </select>
+          </label>
+          <label class="toggle">
+            <span
+              ><b>Fast mode</b
+              ><small
+                >About twice as fast. Uses tokens at twice the rate. You can
+                also just say “go faster”.</small
+              ></span
+            >
+            <input type="checkbox" id="fast" /><i></i>
+          </label>
+          <label class="toggle">
+            <span
+              ><b>Ask before it acts</b
+              ><small
+                >Show each set of clicks and keystrokes and wait for your
+                OK.</small
+              ></span
+            >
+            <input type="checkbox" id="confirm" /><i></i>
           </label>
           <label class="toggle">
             <span

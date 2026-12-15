@@ -29,8 +29,10 @@ class Speech {
     this.submit = submit;
     this.reset();
   }
-  useLocalTranscription(recognize) {
-    this.pauseBlocks = 13;
+  // Speech is sent to be transcribed once, when the person has finished.
+  // Nothing is uploaded early during a pause in the middle of a sentence.
+  useTranscription(recognize) {
+    this.pauseBlocks = 15;
     this.recognize = recognize;
   }
   discardTranscript() {
@@ -74,18 +76,6 @@ class Speech {
       // is still acquired at submission so a resumed sentence gets a fresh view.
       if (this.quiet === this.pauseBlocks - 7) {
         this.prepare?.();
-        // Only Whisper can start early. Keep every action, screenshot and
-        // remote request behind the normal end-of-speech boundary.
-        // Limit repeat work on the local server during longer dictation.
-        if (this.recognize && this.parts.length <= 150 && this.attempts < 2) {
-          this.attempts++;
-          const controller = new AbortController();
-          const clip = wave(Buffer.concat(this.parts), this.rate);
-          const result = this.recognize(clip, controller.signal).catch(
-            () => null,
-          );
-          this.pending = { controller, result };
-        }
       }
       if (this.quiet >= this.pauseBlocks || this.parts.length >= 1500) {
         // The submitted turn now owns cancellation of the local request.

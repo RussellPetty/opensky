@@ -93,26 +93,46 @@ function waiting(on) {
   $("signInIdle").hidden = on;
   $("signInWaiting").hidden = !on;
 }
+let signInAttempt = 0;
 async function signIn() {
+  const attempt = ++signInAttempt;
   problem("welcomeError");
   waiting(true);
   try {
-    apply(await viato.invoke("signIn"));
+    const state = await viato.invoke("signIn");
+    if (attempt !== signInAttempt) return;
+    apply(state);
     waiting(false);
+    // Signing back in after setup was already done goes straight to the bar.
+    if (prefs.onboarded && prefs.profile?.ready)
+      return void (await viato.invoke("finish", false));
     if ($("window").dataset.mode === "welcome") resume();
   } catch (e) {
     // "Open again" starts a new attempt, which cancels this one on purpose.
-    if (!signingIn || /cancelled/i.test(e.message)) return;
+    if (attempt !== signInAttempt) return;
     waiting(false);
-    problem("welcomeError", reason(e));
+    if (!/cancelled/i.test(e.message)) problem("welcomeError", reason(e));
   }
 }
 $("signIn").onclick = signIn;
 $("signInAgain").onclick = signIn;
-$("signInCancel").onclick = () => {
+function cancelSignIn() {
+  signInAttempt++;
   waiting(false);
   viato.invoke("cancelSignIn");
-};
+}
+$("signInCancel").onclick = cancelSignIn;
+async function signOut() {
+  const state = await viato.invoke("signOut");
+  apply(state);
+  view("welcome");
+  if (state.revoked === false)
+    problem(
+      "welcomeError",
+      "You’re signed out here, but Viato couldn’t be reached to confirm it. To be sure, open the Connect page on viato.ai and sign this computer out there.",
+    );
+}
+$("switchAccount").onclick = signOut;
 $("createAgent").onclick = () => viato.invoke("open", "agent");
 $("recheckAgent").onclick = async () => {
   $("recheckAgent").disabled = true;
@@ -137,7 +157,7 @@ async function finish(listen) {
       language: prefs.language,
       preferences: prefs.preferences,
       slow: prefs.slow,
-      autoListen: listen && $("autoListenFirst").checked,
+      autoListen: $("autoListenFirst").checked,
     });
     await viato.invoke("finish", listen);
   } catch (e) {
@@ -284,30 +304,37 @@ $("openHelp").onclick = () => viato.invoke("open", "help");
 $("signOut").onclick = async () => {
   $("signOut").disabled = true;
   try {
-    apply(await viato.invoke("signOut"));
+    await signOut();
   } finally {
     $("signOut").disabled = false;
   }
 };
 let saveTimer;
+async function saveNow() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    prefs = await viato.invoke("save", {
+      language: $("language").value,
+      preferences: $("preferences").value,
+      slow: $("slow").checked,
+      fast: $("fast").checked,
+      confirm: $("confirm").checked,
+      autoListen: $("autoListen").checked,
+    });
+    $("saved").textContent = "Saved";
+    setTimeout(() => ($("saved").textContent = ""), 1600);
+  } catch (e) {
+    $("saved").textContent = reason(e);
+  }
+}
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(async () => {
-    try {
-      prefs = await viato.invoke("save", {
-        language: $("language").value,
-        preferences: $("preferences").value,
-        slow: $("slow").checked,
-        autoListen: $("autoListen").checked,
-      });
-      $("saved").textContent = "Saved";
-      setTimeout(() => ($("saved").textContent = ""), 1600);
-    } catch (e) {
-      $("saved").textContent = reason(e);
-    }
-  }, 350);
+  saveTimer = setTimeout(saveNow, 350);
 }
-for (const id of ["language", "slow", "autoListen"]) $(id).onchange = save;
+for (const id of ["language", "slow", "fast", "confirm", "autoListen"])
+  $(id).onchange = save;
 $("preferences").oninput = save;
 $("pointerMode").onchange = async () => {
   const select = $("pointerMode");
@@ -334,9 +361,15 @@ $("checkUpdates").onclick = async () => {
     $("updateStatus").textContent = reason(e);
   }
 };
-$("close").onclick = () => viato.send("closePanel");
+// Nothing typed in Settings is lost by closing the window.
+async function close() {
+  await saveNow();
+  if (signingIn) cancelSignIn();
+  viato.send("closePanel");
+}
+$("close").onclick = close;
 document.onkeydown = (e) => {
-  if (e.key === "Escape" && !e.isComposing) viato.send("closePanel");
+  if (e.key === "Escape" && !e.isComposing) close();
 };
 
 // ---------- State from the main process ----------
@@ -368,6 +401,8 @@ function apply(settings) {
   $("shortcut").textContent = settings.shortcut;
   $("pointerMode").value = settings.pointerMode;
   $("slow").checked = settings.slow;
+  $("fast").checked = settings.fast;
+  $("confirm").checked = settings.confirm;
   $("autoListen").checked = settings.autoListen;
   $("automaticUpdates").checked = settings.automaticUpdates;
   $("updateRow").hidden = !settings.packaged;
@@ -400,10 +435,20 @@ function view(name) {
 }
 viato.on("ui", (name, data) => {
   if (name === "settings") {
-    const was = prefs?.signedIn;
+    const was = prefs && [
+      prefs.signedIn,
+      prefs.onboarded,
+      prefs.profile?.ready,
+    ];
     apply(data);
-    if ($("window").dataset.mode === "welcome" && was !== data.signedIn)
-      resume();
+    // Signed out, or the agent appeared or went away: show the right screen,
+    // wherever the window happened to be.
+    const now = [data.signedIn, data.onboarded, data.profile?.ready];
+    if (was && was.some((value, i) => value !== now[i]) && !signingIn) {
+      if (!data.onboarded) view("welcome");
+      else if ($("window").dataset.mode === "welcome" && step !== "ready")
+        resume();
+    }
   }
   if (name === "view" && prefs) view(data);
   if (name === "updateProgress") {

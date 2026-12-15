@@ -1,9 +1,9 @@
 const { Speech } = require("./speech");
-const { instructions } = require("./prompt");
 const {
-  pixelTool: tool,
+  tool,
   validate,
   fromPixels,
+  requireTargets,
   jpegSize,
   LocalCommands,
 } = require("./commands");
@@ -13,6 +13,8 @@ const { viatoOrigin } = require("./origin");
 // Authorization: Bearer for its own session tokens.
 const keyHeader = "X-Viato-Desktop-Key";
 const pcm = "data:audio/wav;base64,";
+const platform =
+  { darwin: "macOS", win32: "Windows" }[process.platform] || "Linux";
 
 // A failure the person can act on, with the page that fixes it.
 class AccountError extends Error {
@@ -65,7 +67,7 @@ class SuperAgent {
       this.prepare,
       this.rate,
     );
-    this.speech.useLocalTranscription((audio, signal) =>
+    this.speech.useTranscription((audio, signal) =>
       this.transcribe(audio, signal),
     );
   }
@@ -121,13 +123,9 @@ class SuperAgent {
           return;
         }
       }
-      const messages = [
-        {
-          role: "system",
-          content: [instructions, this.preferences].filter(Boolean).join("\n"),
-        },
-        ...this.history,
-      ];
+      // Viato supplies the agent's instructions and its one tool. The app
+      // sends the conversation, the platform and the person's own wishes.
+      const messages = [...this.history];
       // One id per request, so the server can bill and cap the whole task.
       const task = crypto.randomUUID();
       for (let i = 0; i < 20; i++) {
@@ -159,17 +157,10 @@ class SuperAgent {
             body: JSON.stringify({
               task,
               step: i,
+              fast: this.fast?.() === true,
               messages,
-              tools: [
-                {
-                  type: "function",
-                  function: {
-                    name: tool.name,
-                    description: tool.description,
-                    parameters: tool.parameters,
-                  },
-                },
-              ],
+              platform,
+              preferences: this.preferences || "",
             }),
           },
         );
@@ -177,35 +168,51 @@ class SuperAgent {
           throw failure(res.status, await res.json().catch(() => null));
         const message = (await res.json()).choices?.[0]?.message;
         if (turn.signal.aborted) return;
-        if (!message) throw Error("Your Super Agent didn’t answer. Try again.");
+        if (!message || typeof message !== "object")
+          throw Error("Your Super Agent didn’t answer. Try again.");
+        const said =
+          typeof message.content === "string" ? message.content.trim() : "";
         if (!message.tool_calls?.length) {
-          if (typeof message.content !== "string" || !message.content.trim())
-            throw Error("Your Super Agent didn’t answer. Try again.");
+          if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           this.history = [
             ...this.history,
             { role: "user", content: text },
-            { role: "assistant", content: message.content },
+            { role: "assistant", content: said.slice(0, 4000) },
           ].slice(-8);
-          this.done(message.content);
+          this.done(said);
           return;
         }
+        // Check the whole reply before anything touches the desktop.
+        const call = message.tool_calls[0];
         if (
+          !Array.isArray(message.tool_calls) ||
           message.tool_calls.length !== 1 ||
-          !message.tool_calls[0]?.id ||
-          message.tool_calls[0].function?.name !== tool.name
+          call?.type !== "function" ||
+          typeof call.id !== "string" ||
+          !call.id ||
+          call.id.length > 120 ||
+          call.function?.name !== tool.name ||
+          typeof call.function.arguments !== "string" ||
+          call.function.arguments.length > 8000
         )
           throw Error("Unsupported tool request.");
-        const call = message.tool_calls[0];
-        const result = await this.act(
-          validate(fromPixels(JSON.parse(call.function.arguments).steps, size)),
-        );
+        let wanted;
+        try {
+          wanted = JSON.parse(call.function.arguments).steps;
+        } catch {
+          throw Error("Unsupported tool request.");
+        }
+        const steps = validate(requireTargets(fromPixels(wanted, size)));
+        // A reply that explains itself and acts at once is asking, not telling.
+        // The person decides, whatever their approval setting.
+        const result = await this.act(steps, false, said);
         if (turn.signal.aborted) return;
         // Keep the conversation small: only the newest screenshot is sent.
         content.pop();
         messages.push(
           {
             role: "assistant",
-            content: message.content || "",
+            content: said.slice(0, 4000),
             tool_calls: [
               {
                 id: call.id,

@@ -42,6 +42,29 @@ const {
   alignWindowsPointer,
 } = require("./input-guard");
 const name = "Viato Desktop";
+// Each window may only use the channels it needs. A message from any other
+// frame, or from a window that should not send it, is refused.
+const BAR = () => [bar];
+const PANEL = () => [panel];
+const BOTH = () => [bar, panel];
+const fromWindow = (event, windows) =>
+  windows().some(
+    (win) =>
+      win &&
+      !win.isDestroyed() &&
+      event.senderFrame === win.webContents.mainFrame,
+  );
+function handle(channel, windows, fn) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!fromWindow(event, windows)) throw Error("Not allowed.");
+    return fn(event, ...args);
+  });
+}
+function listen(channel, windows, fn) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (fromWindow(event, windows)) fn(event, ...args);
+  });
+}
 let visibility;
 const shortcuts = new LocalCommands();
 const linux = process.platform === "linux";
@@ -84,17 +107,20 @@ const updates = new Updates({
       panel.webContents.send("ui", "updateProgress", text);
   },
 });
-ipcMain.handle("checkUpdates", () => updates.check());
+handle("checkUpdates", PANEL, () => updates.check());
 // Like update checks, pointer tolerance is available without a provider.
-ipcMain.handle("pointerMode", (_, mode) => {
+handle("pointerMode", PANEL, (_, mode) => {
   if (mode !== pointerMode(mode)) throw Error("Unknown pointer tolerance.");
   write({ ...config, pointerMode: mode });
 });
-ipcMain.handle("automaticUpdates", (_, enabled) => {
+handle("automaticUpdates", PANEL, (_, enabled) => {
   write({ ...config, automaticUpdates: enabled === true });
   updates.schedule(config.automaticUpdates);
 });
 const signedIn = () => !!readKey(config, safeStorage);
+// The bar is only usable by a signed-in person who has a Super Agent and has
+// been through setup on this computer.
+const ready = () => !!config.onboarded && signedIn() && !!config.profile?.ready;
 function write(next) {
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
@@ -113,7 +139,9 @@ function settings() {
     pointerMode: pointerMode(config.pointerMode),
     shortcut,
     autoListen: !!config.autoListen,
-    onboarded: !!config.onboarded && signedIn(),
+    onboarded: ready(),
+    fast: !!config.fast,
+    confirm: !!config.confirm,
     platform: process.platform,
     hypr: !!driver.hypr,
     permissions: permissionState(),
@@ -137,24 +165,50 @@ async function refreshProfile(force = false) {
   profileCheck = Date.now();
   try {
     const profile = await me(key);
+    // An answer for a key that has since been replaced says nothing about now.
+    if (readKey(config, safeStorage) !== key) return publish();
     if (!profile) signOutLocally();
-    else if (readKey(config, safeStorage) === key)
-      write({ ...config, profile });
+    else write({ ...config, profile });
   } catch {
     // Offline. Keep showing the last known account.
   }
   return publish();
 }
+// Everything tied to the account goes with it, so the next person to sign in
+// on this computer starts clean.
 function signOutLocally() {
-  const next = { ...config, autoListen: false };
-  delete next.secret;
-  delete next.profile;
+  const next = { ...config };
+  for (const key of [
+    "secret",
+    "secretOrigin",
+    "profile",
+    "preferences",
+    "onboarded",
+    "autoListen",
+    "fast",
+  ])
+    delete next[key];
   write(next);
   stop();
+  ui("clear");
 }
-ipcMain.handle("signIn", async () => {
+let signInAttempt = 0;
+function cancelSignIn() {
+  signInAttempt++;
+  pairing.cancel();
+}
+handle("signIn", PANEL, async () => {
+  const attempt = ++signInAttempt;
   const { key, profile } = await pairing.start();
-  write({ ...storeKey(config, key, safeStorage), profile });
+  try {
+    // Cancelled, retried or superseded while the browser was open.
+    if (attempt !== signInAttempt) throw Error("Sign-in cancelled.");
+    write({ ...storeKey(config, key, safeStorage), profile });
+  } catch (e) {
+    // A key that was issued but not kept must not stay valid.
+    revoke(key);
+    throw e;
+  }
   profileCheck = Date.now();
   if (panel && !panel.isDestroyed()) {
     panel.show();
@@ -162,24 +216,25 @@ ipcMain.handle("signIn", async () => {
   }
   return publish();
 });
-ipcMain.handle("cancelSignIn", () => pairing.cancel());
-ipcMain.handle("signOut", async () => {
-  pairing.cancel();
+handle("cancelSignIn", PANEL, () => cancelSignIn());
+handle("signOut", PANEL, async () => {
+  cancelSignIn();
   const key = readKey(config, safeStorage);
   signOutLocally();
-  if (key) await revoke(key);
+  const revoked = key ? await revoke(key) : true;
   const state = publish();
   bar.hide();
   openPanel("welcome");
-  return state;
+  // Signed out here either way. Say so if Viato could not be told.
+  return { ...state, revoked };
 });
-ipcMain.handle("account", () => refreshProfile(true));
-ipcMain.handle("open", (_, target) => shell.openExternal(page(target)));
+handle("account", PANEL, () => refreshProfile(true));
+handle("open", BOTH, (_, target) => shell.openExternal(page(target)));
 const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
-ipcMain.handle("permissions", async (_, action) => {
+handle("permissions", PANEL, async (_, action) => {
   if (action === "input" && mac) {
     systemPreferences.isTrustedAccessibilityClient(true);
     if (!systemPreferences.isTrustedAccessibilityClient(false))
@@ -201,7 +256,10 @@ ipcMain.handle("permissions", async (_, action) => {
     );
   return permissionState();
 });
-ipcMain.handle("testScreen", async () => {
+let panelCaptureUntil = 0;
+handle("testScreen", PANEL, async () => {
+  // The permission check is about to ask for the screen. Allow it briefly.
+  panelCaptureUntil = Date.now() + 15000;
   if (driver.hypr) {
     const output = await driver.monitor();
     if (!(await driver.screenshot(output.name)).length)
@@ -290,6 +348,8 @@ function finish(message) {
   busy = false;
   status(message);
   ui("busy", false);
+  // The screen is only captured while a request needs it.
+  if (voice) ui("idle");
   if (!voice) {
     globalShortcut.unregister("Escape");
     ui("release");
@@ -337,7 +397,9 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
-ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
+listen("result", BAR, (_, id, value, error) => {
+  if (Number.isInteger(id)) requests.get(id)?.(value, error);
+});
 async function media(kind, arg) {
   if (driver.hypr && kind !== "record") {
     const output = await driver.monitor();
@@ -410,10 +472,64 @@ async function openProgram(name) {
     });
   else await shell.openExternal(target);
 }
-async function act(steps, localOnly = false) {
+// Actions that change something, as opposed to pointing things out.
+const changes = (s) =>
+  !["label", "box", "line", "wait", "copy_region", "record"].includes(s.action);
+const describe = (s) =>
+  s.action === "type"
+    ? "type “" + s.text.slice(0, 60) + (s.text.length > 60 ? "…" : "") + "”"
+    : ["press", "open"].includes(s.action)
+      ? s.action + " " + s.text
+      : s.action.replaceAll("_", " ");
+let approval;
+listen("approval", BAR, (_, ok) => approval?.(ok === true));
+// Show what is about to happen and wait for a yes. Used when the person has
+// asked to approve each action, and whenever the agent explains itself while
+// acting, which is how it asks before something that cannot be undone.
+async function approve(steps, said, token) {
+  const planned = steps.filter(changes);
+  if (!planned.length) return;
+  planned.forEach((s, i) => {
+    if (s.x != null)
+      mark({ action: "label", x: s.x, y: s.y, text: String(i + 1) });
+  });
+  visibility?.restore();
+  if (!bar.isVisible()) bar.showInactive();
+  ui("approve", {
+    said: String(said || "").slice(0, 600),
+    steps: planned.map(describe).slice(0, 8),
+  });
+  const ok = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 120000);
+    approval = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+  });
+  approval = null;
+  ui("approve", null);
+  if (!overlay.isDestroyed()) overlay.webContents.send("clear");
+  if (token !== epoch) throw Error("Cancelled");
+  if (!ok) throw Error("Stopped · Nothing was changed");
+  await release();
+  await delay(120);
+}
+async function act(steps, localOnly = false, said = "") {
   disarm();
   if (!localOnly) shortcuts.reset();
   const token = epoch;
+  validate(steps);
+  if (steps.some((s) => s.action === "speed")) {
+    // Only the person can change speed, never the agent.
+    if (!localOnly || steps.length !== 1) throw Error("Unsupported action");
+    const fast = steps[0].text === "fast";
+    write({ ...config, fast });
+    publish();
+    return fast
+      ? "Fast mode is on. It uses tokens at twice the rate."
+      : "Back to normal speed.";
+  }
+  if (!localOnly && (config.confirm || said)) await approve(steps, said, token);
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -457,6 +573,7 @@ async function act(steps, localOnly = false) {
       continue;
     }
     if (a === "record") {
+      if (!localOnly) await check();
       const data = await media("record", s.seconds);
       if (token !== epoch) return;
       const file = path.join(
@@ -468,6 +585,7 @@ async function act(steps, localOnly = false) {
       continue;
     }
     if (a === "open") {
+      if (!localOnly) await check();
       await openProgram(s.text);
       if (!localOnly) await delay(220);
       continue;
@@ -515,6 +633,8 @@ async function act(steps, localOnly = false) {
       if (process.platform === "win32")
         alignWindowsPointer(last, observed, screen, driver.move, mode);
     }
+    // Stop may have been pressed while the pointer was moving.
+    if (token !== epoch) throw Error("Cancelled");
     if (a.includes("click")) {
       await driver.click(
         last,
@@ -537,7 +657,8 @@ async function act(steps, localOnly = false) {
       }
     }
     if (a === "type") {
-      for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
+      // Short pieces, so Stop and taking over cut typing off quickly.
+      for (const chunk of s.text.match(/.{1,60}/gsu)) {
         await check();
         await driver.type(chunk);
         await delay(12);
@@ -566,6 +687,7 @@ function connect() {
   return (live = new SuperAgent(key, {
     prepare,
     language: languageCode(config.language),
+    fast: () => !!config.fast,
     preferences: [languageInstructions(config.language), config.preferences]
       .filter(Boolean)
       .join("\n"),
@@ -602,8 +724,8 @@ function fail(e) {
   stop(e.message);
   if (e.action) ui("action", e.action);
 }
-ipcMain.handle("settings", settings);
-ipcMain.handle("save", (_, prefs) => {
+handle("settings", BOTH, settings);
+handle("save", PANEL, (_, prefs) => {
   write({
     ...config,
     language: languageCode(prefs.language ?? config.language),
@@ -612,14 +734,25 @@ ipcMain.handle("save", (_, prefs) => {
       3000,
     ),
     slow: !!prefs.slow,
+    fast: prefs.fast === undefined ? !!config.fast : prefs.fast === true,
+    confirm:
+      prefs.confirm === undefined ? !!config.confirm : prefs.confirm === true,
     autoListen: !!prefs.autoListen && signedIn(),
   });
-  stop();
+  // New instructions apply from the next request. Work in progress is left
+  // alone unless the person is using Settings instead of watching it.
+  if (busy || voice) stop();
+  else {
+    live?.close();
+    live = null;
+  }
   return publish();
 });
 // Onboarding is complete once the person is signed in and has seen permissions.
-ipcMain.handle("finish", (_, listen) => {
+handle("finish", PANEL, (_, listen) => {
   if (!signedIn()) throw Error("Sign in to Viato first.");
+  if (!config.profile?.ready)
+    throw Error("Create your Super Agent in Viato first.");
   write({ ...config, onboarded: true });
   const state = publish();
   panel?.hide();
@@ -627,13 +760,13 @@ ipcMain.handle("finish", (_, listen) => {
   if (listen === true) ui("listen");
   return state;
 });
-ipcMain.on("panel", (_, view) => openPanel(view === "account" ? view : ""));
-ipcMain.on("closePanel", () => {
-  pairing.cancel();
+listen("panel", BAR, (_, view) => openPanel(view === "account" ? view : ""));
+listen("closePanel", PANEL, () => {
+  cancelSignIn();
   panel?.hide();
   if (settings().onboarded) show();
 });
-ipcMain.on("resize", (_, h) => {
+listen("resize", BAR, (_, h) => {
   if (bar.isDestroyed()) return;
   const height = Math.max(82, Math.min(420, Math.ceil(h)));
   const bounds = bar.getBounds();
@@ -642,15 +775,17 @@ ipcMain.on("resize", (_, h) => {
   if (bounds.height !== height || bounds.y !== y)
     bar.setBounds({ ...bounds, y, width: 520, height });
 });
-ipcMain.on("stop", () => stop());
-ipcMain.on("hide", () => {
+listen("stop", BAR, () => stop());
+listen("hide", BAR, () => {
   stop();
   bar.hide();
 });
-ipcMain.on("audio", (_, bytes) => {
-  if (voice) live?.audio(bytes);
+listen("audio", BAR, (_, bytes) => {
+  // One 20 ms block of 16-bit mono audio. Anything else is dropped.
+  if (voice && bytes instanceof ArrayBuffer && bytes.byteLength <= 4096)
+    live?.audio(bytes);
 });
-ipcMain.handle("voice", async (_, automatic = false) => {
+handle("voice", BAR, async (_, automatic = false) => {
   const requested = epoch;
   if (!whisperLanguage(config.language))
     throw Error(
@@ -676,10 +811,10 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   tray.setToolTip(listeningTip());
   watchEscape();
   status("Listening…");
-  return { capture: !driver.hypr, rate: client.rate };
+  return { rate: client.rate };
 });
-ipcMain.on("command", async (_, input) => {
-  if (typeof input !== "string" || !input.trim()) return;
+listen("command", BAR, async (_, input) => {
+  if (typeof input !== "string" || !input.trim() || input.length > 4000) return;
   const step = shortcuts.match(input, config.language);
   if (live) live.interrupt();
   else cancel();
@@ -755,7 +890,7 @@ function openPanel(view = "") {
       panel.focus();
     });
     panel.on("closed", () => {
-      pairing.cancel();
+      cancelSignIn();
       panel = null;
     });
   } else {
@@ -767,7 +902,7 @@ function openPanel(view = "") {
   refreshProfile();
 }
 let panelView = "";
-ipcMain.handle("view", () => panelView);
+handle("view", PANEL, () => panelView);
 if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
   app.quit();
 else
@@ -783,7 +918,7 @@ else
     }
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
-        const frames = [bar, panel]
+        const frames = [bar, Date.now() < panelCaptureUntil ? panel : null]
           .filter((win) => win && !win.isDestroyed())
           .map((win) => win.webContents.mainFrame);
         if (!frames.includes(req.frame)) return callback({});

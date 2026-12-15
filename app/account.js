@@ -19,10 +19,12 @@ const platformName = () =>
   ({ darwin: "Mac", win32: "Windows", linux: "Linux" })[process.platform] ||
   "Computer";
 
+// The page the browser lands on. Sign-in is not finished at this point: the
+// app still has to exchange the code, so the page never claims success.
 function finished(ok, origin) {
-  const title = ok ? "You’re connected" : "That didn’t work";
+  const title = ok ? "Go back to Viato Desktop" : "That didn’t work";
   const detail = ok
-    ? "Viato Desktop is signed in. You can close this tab and go back to the app."
+    ? "Your browser’s part is done. Viato Desktop is finishing sign-in; you can close this tab."
     : "Go back to Viato Desktop and choose Sign in again.";
   const color = ok ? "#21BD71" : "#D64545";
   const mark = ok
@@ -42,16 +44,22 @@ a{display:inline-block;margin-top:22px;color:#157A5E;font-weight:600;text-decora
 <h1>${title}</h1><p>${detail}</p><a href="${origin}/super-agent">Open Viato</a></main></body></html>`;
 }
 
+const statePattern = /^[A-Za-z0-9_-]{22}$/;
 class Pairing {
   constructor({ open, request = fetch, origin = viatoOrigin() }) {
     Object.assign(this, { open, request, origin });
   }
+  // Ends the attempt in progress, wherever it is: waiting for the browser or
+  // exchanging the code. A cancelled attempt can never sign anyone in.
   cancel(reason = "Sign-in cancelled.") {
-    this.abort?.(Error(reason));
+    this.current?.abort(Error(reason));
+    this.current = null;
   }
   // Resolves with { key, profile } once the browser hands back a code.
   async start(timeout = 300000) {
     this.cancel();
+    const attempt = (this.current = new AbortController());
+    const { signal } = attempt;
     const verifier = encode(crypto.randomBytes(32));
     const challenge = encode(
       crypto.createHash("sha256").update(verifier).digest(),
@@ -61,7 +69,7 @@ class Pairing {
     let timer;
     try {
       const code = await new Promise((resolve, reject) => {
-        this.abort = reject;
+        signal.addEventListener("abort", () => reject(signal.reason));
         timer = setTimeout(
           () => reject(Error("Sign-in timed out. Try again.")),
           timeout,
@@ -70,7 +78,6 @@ class Pairing {
           reject(Error("Couldn’t start sign-in on this computer.")),
         );
         server.on("request", (req, res) => {
-          const url = new URL(req.url, "http://127.0.0.1");
           const html = (status, ok) => {
             res.writeHead(status, {
               "Content-Type": "text/html; charset=utf-8",
@@ -80,21 +87,38 @@ class Pairing {
             });
             res.end(finished(ok, this.origin));
           };
-          if (req.method !== "GET" || url.pathname !== "/callback") {
-            res.writeHead(404).end();
-            return;
+          try {
+            const port = server.address()?.port;
+            // Only a browser that was sent to this exact address is answered.
+            if (
+              req.method !== "GET" ||
+              !["127.0.0.1:" + port, "localhost:" + port].includes(
+                req.headers.host,
+              )
+            ) {
+              res.writeHead(404).end();
+              return;
+            }
+            const url = new URL(req.url, "http://127.0.0.1");
+            if (url.pathname !== "/callback") {
+              res.writeHead(404).end();
+              return;
+            }
+            const got = url.searchParams.get("state") || "";
+            const value = url.searchParams.get("code") || "";
+            const match =
+              statePattern.test(got) &&
+              crypto.timingSafeEqual(Buffer.from(got), Buffer.from(state));
+            if (!match || !/^[A-Za-z0-9._-]{20,2000}$/.test(value)) {
+              html(400, false);
+              return;
+            }
+            html(200, true);
+            resolve(value);
+          } catch {
+            if (!res.headersSent) res.writeHead(400);
+            res.end();
           }
-          const got = url.searchParams.get("state") || "";
-          const value = url.searchParams.get("code") || "";
-          const match =
-            got.length === state.length &&
-            crypto.timingSafeEqual(Buffer.from(got), Buffer.from(state));
-          if (!match || !/^[A-Za-z0-9._-]{20,2000}$/.test(value)) {
-            html(400, false);
-            return;
-          }
-          html(200, true);
-          resolve(value);
         });
         server.listen(0, "127.0.0.1", () => {
           const query = new URLSearchParams({
@@ -112,18 +136,27 @@ class Pairing {
       const res = await this.request(this.origin + "/api/desktop/token", {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code, verifier }),
       });
       const body = await res.json().catch(() => null);
+      if (signal.aborted) {
+        // Cancelled while the exchange was in flight: hand the key straight back.
+        if (keyPattern.test(body?.key || ""))
+          revoke(body.key, this.request, this.origin);
+        throw signal.reason;
+      }
       if (!res.ok || !keyPattern.test(body?.key || ""))
         throw Error("Viato couldn’t finish signing you in. Try again.");
       return { key: body.key, profile: profile(body) };
+    } catch (e) {
+      throw signal.aborted ? signal.reason : e;
     } finally {
       clearTimeout(timer);
-      this.abort = null;
-      // Let the confirmation page finish loading before the port closes.
+      // A newer attempt may already own the handle. Leave it alone.
+      if (this.current === attempt) this.current = null;
+      // Let the page finish loading before the port closes.
       setTimeout(() => {
         server.close();
         server.closeAllConnections?.();
@@ -141,7 +174,8 @@ function profile(body) {
     name: text(body?.user?.name, 80),
     email: text(body?.user?.email, 120),
     agent: text(body?.agent?.name, 60) || "Super Agent",
-    ready: body?.agent?.ready !== false,
+    // Only an explicit yes counts: no agent means no desktop requests.
+    ready: body?.agent?.ready === true,
     tokens: Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : null,
     unlimited: body?.balance?.unlimited === true,
     checked: Date.now(),
@@ -158,18 +192,27 @@ async function me(key, request = fetch, origin = viatoOrigin()) {
   if (!res.ok) throw Error("Couldn’t reach Viato.");
   return profile(await res.json());
 }
-// Revoke this device's key on the server. Signing out works offline too.
+// Revoke this device's key on the server. Returns whether Viato confirmed it,
+// so the app can say when a computer is still signed in on the server.
 async function revoke(key, request = fetch, origin = viatoOrigin()) {
-  await request(origin + "/api/desktop/session", {
-    method: "DELETE",
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
-    headers: { [keyHeader]: key },
-  }).catch(() => {});
+  try {
+    const res = await request(origin + "/api/desktop/session", {
+      method: "DELETE",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+      headers: { [keyHeader]: key },
+    });
+    // 401 means the key is already invalid, which is the outcome wanted.
+    return res.ok || res.status === 401;
+  } catch {
+    return false;
+  }
 }
 
-// The key is encrypted with the operating system's key store.
-function storeKey(config, key, storage) {
+// The key is encrypted by the operating system for this user and kept in the
+// app's preferences file, together with the server that issued it. A key is
+// only ever sent back to that server.
+function storeKey(config, key, storage, origin = viatoOrigin()) {
   if (!keyPattern.test(key)) throw Error("Unexpected sign-in response.");
   if (!storage.isEncryptionAvailable())
     throw Error(
@@ -178,10 +221,11 @@ function storeKey(config, key, storage) {
   return {
     ...config,
     secret: storage.encryptString(key).toString("base64"),
+    secretOrigin: origin,
   };
 }
-function readKey(config, storage) {
-  if (!config.secret) return "";
+function readKey(config, storage, origin = viatoOrigin()) {
+  if (!config.secret || config.secretOrigin !== origin) return "";
   try {
     const key = storage.decryptString(Buffer.from(config.secret, "base64"));
     return keyPattern.test(key) ? key : "";

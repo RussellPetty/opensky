@@ -55,6 +55,21 @@ function local(input, language, platform = process.platform) {
   const chord = key.exec(input.trim()) || key.exec(text);
   if (chord) return { action: "press", text: chord[1] };
   if (text === "click") return { action: "click" };
+  // Speed is the person's choice: it changes what a request costs.
+  if (
+    /^(?:go |be |work |move )?(?:faster|quicker|fast mode|speed up)$/.test(
+      text,
+    ) ||
+    /^(?:turn on |use )fast mode$/.test(text)
+  )
+    return { action: "speed", text: "fast" };
+  if (
+    /^(?:go |be )?(?:normal speed|slow down|slower|standard speed)$/.test(
+      text,
+    ) ||
+    /^(?:turn off |stop )fast mode$/.test(text)
+  )
+    return { action: "speed", text: "standard" };
   const record = /^record (\d+)(?: seconds?)?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
   return quickCommand(input, language);
@@ -145,64 +160,78 @@ const tool = {
   },
 };
 // The Super Agent's model places controls far more reliably in screenshot
-// pixels than on a 0 to 1000 scale, so it is asked for pixels and the app
+// pixels than on a 0 to 1000 scale, so Viato asks it for pixels and the app
 // converts. Everything after this point uses the 0 to 1000 scale.
-const pixel = { type: "number", minimum: 0 };
-const pixelTool = {
-  name: tool.name,
-  description: `Perform 1–${maxSteps} ordered actions per call, including waits. Positions and sizes are in pixels of the latest screenshot. Inspect the new screen before the next batch.`,
-  parameters: {
-    ...tool.parameters,
-    properties: {
-      steps: {
-        ...tool.parameters.properties.steps,
-        items: {
-          ...tool.parameters.properties.steps.items,
-          properties: {
-            ...tool.parameters.properties.steps.items.properties,
-            x: pixel,
-            y: pixel,
-            w: pixel,
-            h: pixel,
-          },
-        },
-      },
-    },
-  },
-};
+// Positions outside the screenshot are refused, never moved to the nearest
+// edge: a wrong target must not become a click somewhere else.
 function fromPixels(steps, size) {
   if (!Array.isArray(steps)) return steps;
-  const scale = (value, total) =>
-    typeof value === "number"
-      ? Math.max(0, Math.min(1000, (value / total) * 1000))
-      : value;
-  return steps.map((s) =>
-    s && typeof s === "object"
-      ? {
-          ...s,
-          ...(s.x != null ? { x: scale(s.x, size.width) } : {}),
-          ...(s.y != null ? { y: scale(s.y, size.height) } : {}),
-          ...(s.w != null ? { w: scale(s.w, size.width) } : {}),
-          ...(s.h != null ? { h: scale(s.h, size.height) } : {}),
-        }
-      : s,
-  );
+  const inside = (value, total) =>
+    Number.isFinite(value) && value >= 0 && value <= total;
+  return steps.map((s) => {
+    if (!s || typeof s !== "object") return s;
+    const out = { ...s };
+    const hasPoint = s.x != null || s.y != null;
+    if (hasPoint) {
+      if (!inside(s.x, size.width) || !inside(s.y, size.height))
+        throw Error("Invalid position");
+      out.x = (s.x / size.width) * 1000;
+      out.y = (s.y / size.height) * 1000;
+    }
+    if (s.w != null || s.h != null) {
+      if (
+        !hasPoint ||
+        !(s.w > 0) ||
+        !(s.h > 0) ||
+        !inside(s.x + s.w, size.width) ||
+        !inside(s.y + s.h, size.height)
+      )
+        throw Error("Invalid region");
+      // Scale the far corner, so a region flush with the edge stays inside.
+      out.w = Math.min(1000, ((s.x + s.w) / size.width) * 1000) - out.x;
+      out.h = Math.min(1000, ((s.y + s.h) / size.height) * 1000) - out.y;
+    }
+    return out;
+  });
+}
+// The agent must say where it clicks. Only a typed "click" may use the
+// pointer's current position.
+function requireTargets(steps) {
+  for (const s of steps)
+    if (
+      ["click", "double_click", "right_click", "move"].includes(s?.action) &&
+      (s.x == null || s.y == null)
+    )
+      throw Error("Invalid position");
+  return steps;
 }
 // Width and height of a JPEG data URL, read from its frame header.
 function jpegSize(url) {
   const prefix = "data:image/jpeg;base64,";
   if (typeof url !== "string" || !url.startsWith(prefix)) return null;
   const data = Buffer.from(url.slice(prefix.length), "base64");
+  if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) return null;
   let i = 2;
-  while (i + 9 < data.length && data[i] === 0xff) {
+  while (i + 3 < data.length) {
+    if (data[i] !== 0xff) return null;
+    // Markers may be padded with extra 0xFF bytes.
+    while (data[i + 1] === 0xff && i + 3 < data.length) i++;
     const marker = data[i + 1];
+    // Markers without a length field.
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) return null;
     const length = data.readUInt16BE(i + 2);
+    if (length < 2 || i + 2 + length > data.length) return null;
     // Start-of-frame markers, except the ones that are not frame headers.
     if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
       ![0xc4, 0xc8, 0xcc].includes(marker)
     ) {
+      if (length < 7) return null;
       const height = data.readUInt16BE(i + 5);
       const width = data.readUInt16BE(i + 7);
       return width && height ? { width, height } : null;
@@ -211,10 +240,15 @@ function jpegSize(url) {
   }
   return null;
 }
+// One key, optionally with modifiers. Checked before any step of a batch runs.
+const chordPattern =
+  /^(?:(?:primary|ctrl|control|cmd|command|alt|option|shift|meta|super)\s*\+\s*){0,4}(?:[a-z0-9]{1,12}|[^\sa-z0-9+]|\+)$/i;
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw Error(`Expected 1–${maxSteps} actions`);
   for (const s of steps) {
+    if (s?.action === "speed" && ["fast", "standard"].includes(s.text))
+      continue;
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
@@ -224,6 +258,8 @@ function validate(steps) {
       throw Error("Invalid text");
     if (a === "open" && !appNames.includes(s.text))
       throw Error("Unsupported app");
+    if (a === "press" && !chordPattern.test(s.text.trim()))
+      throw Error("Unsupported shortcut");
     if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
       throw Error("Invalid scroll amount");
     if (
@@ -242,8 +278,8 @@ function validate(steps) {
     if (
       ["box", "line", "copy_region"].includes(a) &&
       (![w, h].every((n) => Number.isFinite(n) && n > 0) ||
-        x + w > 1000 ||
-        y + h > 1000)
+        x + w > 1000.0001 ||
+        y + h > 1000.0001)
     )
       throw Error("Invalid region");
   }
@@ -256,8 +292,8 @@ module.exports = {
   folders,
   validate,
   tool,
-  pixelTool,
   fromPixels,
+  requireTargets,
   jpegSize,
   maxSteps,
 };

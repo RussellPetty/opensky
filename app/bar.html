@@ -89,9 +89,23 @@
           </button>
         </div>
       </section>
+      <section id="approve" hidden>
+        <p id="approveSaid" dir="auto"></p>
+        <ol id="approveSteps"></ol>
+        <div class="row">
+          <button type="button" class="btn small primary" id="approveYes">
+            Go ahead
+          </button>
+          <button type="button" class="btn small secondary" id="approveNo">
+            Don’t
+          </button>
+        </div>
+      </section>
       <footer id="identity">
-        <span id="dot"></span><span id="agent"></span><span id="state"></span
-        ><span id="tokens"></span>
+        <span id="dot"></span><span id="agent"></span
+        ><span id="fast" hidden title="Fast mode: twice the token rate"
+          >Fast</span
+        ><span id="state"></span><span id="tokens"></span>
       </footer>
     </main>
     <script src="bar.js"></script>

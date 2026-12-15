@@ -84,6 +84,7 @@ function fixture(answers, overrides = {}) {
     quitAndInstall: () => events.push("install"),
   };
   const client = new Updates({
+    signed: true,
     app: { getVersion: () => "0.6.2", isPackaged: true },
     platform: "darwin",
     arch: "arm64",
@@ -170,4 +171,23 @@ test("daily checks notify once and never trigger a download or modal", async () 
   }
   assert.equal(shown, 1);
   assert.deepEqual(events, []);
+});
+
+test("a manifest that points at an extra package is refused", () => {
+  const target = {
+    version: "0.10.1",
+    file: "Viato-Desktop-0.10.1-win-x64-Setup.exe",
+  };
+  const files = [{ url: target.file, sha512: "A".repeat(86) + "==" }];
+  verifyManifest({ version: "0.10.1", files }, target);
+  assert.throws(() =>
+    verifyManifest(
+      {
+        version: "0.10.1",
+        files,
+        packages: { x64: { path: "https://elsewhere.example/p.7z" } },
+      },
+      target,
+    ),
+  );
 });

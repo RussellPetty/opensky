@@ -1,17 +1,23 @@
 // Every request and every link the app opens goes to one Viato origin.
-// VIATO_ORIGIN exists for development against a local or staging server.
+// An installed app always uses viato.ai. VIATO_ORIGIN only works when running
+// from source, for development against a server on this computer.
 const fallback = "https://viato.ai";
-function viatoOrigin(env = process.env) {
+let packaged = false;
+try {
+  packaged = require("electron").app?.isPackaged === true;
+} catch {
+  // Not running inside Electron (unit tests).
+}
+function viatoOrigin(env = process.env, installed = packaged) {
   const value = (env.VIATO_ORIGIN || "").trim();
-  if (!value) return fallback;
+  if (!value || installed) return fallback;
   const url = URL.parse(value);
-  const local =
-    url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (
     !url ||
     url.username ||
     url.password ||
-    !(url.protocol === "https:" || (url.protocol === "http:" && local))
+    url.protocol !== "http:" ||
+    !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
   )
     return fallback;
   return url.origin;

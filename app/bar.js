@@ -5,6 +5,7 @@ let voice = false,
   busy = false,
   stream,
   context,
+  starting = false,
   recorder,
   display,
   opening,
@@ -33,6 +34,7 @@ function apply(settings) {
       ? "“" + entry.examples[0] + "”"
       : "Ask " + agent + " to do something…";
   $("agent").textContent = profile ? profile.agent : "Not signed in";
+  $("fast").hidden = !profile || !settings.fast;
   $("identity").classList.toggle("offline", !profile);
   const tokens = $("tokens");
   tokens.textContent = !profile
@@ -95,6 +97,30 @@ function fail(e) {
 input.oninput = refresh;
 $("dismiss").onclick = () => status("");
 $("gear").onclick = () => viato.send("panel");
+// The screen is captured only while a request needs it.
+function dropDisplay() {
+  if (recorder?.state === "recording") return;
+  display?.getTracks().forEach((t) => t.stop());
+  display = null;
+  video.srcObject = null;
+  frameCanvas.width = 0;
+  opening = null;
+}
+function approval(plan) {
+  $("approve").hidden = !plan;
+  if (!plan) return;
+  $("approveSaid").textContent = plan.said;
+  $("approveSteps").replaceChildren(
+    ...plan.steps.map((text) => {
+      const item = document.createElement("li");
+      item.textContent = text;
+      return item;
+    }),
+  );
+  $("approveYes").focus();
+}
+$("approveYes").onclick = () => viato.send("approval", true);
+$("approveNo").onclick = () => viato.send("approval", false);
 function release() {
   version++;
   if (recorder?.state === "recording") recorder.stop();
@@ -144,7 +170,6 @@ async function startVoice(automatic) {
     .connect(processor)
     .connect(context.destination);
   await context.resume();
-  if (v === version && session.capture) await capture();
 }
 $("command").onsubmit = async (e) => {
   e.preventDefault();
@@ -157,6 +182,9 @@ $("command").onsubmit = async (e) => {
   else await beginVoice();
 };
 async function beginVoice(automatic = false) {
+  // One start at a time, so every microphone that opens is one Stop closes.
+  if (starting || voice) return;
+  starting = true;
   const requested = version;
   try {
     await startVoice(automatic);
@@ -166,6 +194,8 @@ async function beginVoice(automatic = false) {
     if (requested !== version) return;
     viato.send("stop");
     setTimeout(() => fail(e), 60);
+  } finally {
+    starting = false;
   }
 }
 $("stop").onclick = () => viato.send("stop");
@@ -238,6 +268,18 @@ viato.on("ui", async (name, data) => {
     case "settings":
       apply(data);
       break;
+    case "idle":
+      dropDisplay();
+      break;
+    case "approve":
+      approval(data);
+      break;
+    case "clear":
+      input.value = "";
+      status("");
+      approval(null);
+      refresh();
+      break;
     case "listen":
       beginVoice();
       break;
@@ -256,6 +298,7 @@ viato.on("ui", async (name, data) => {
       refresh();
       break;
     case "reset":
+      approval(null);
       reset();
       break;
     case "release":

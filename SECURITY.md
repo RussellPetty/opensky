@@ -4,20 +4,30 @@ Report a vulnerability privately to **privacy@viato.ai**. Include the version, y
 
 ## Before you let it act
 
-Viato Desktop can click and type in apps with your desktop permissions. A model can misread a request, pick the wrong window or follow instructions planted on a page. The agent is told to treat everything on screen as untrusted and to confirm before sending, buying, deleting or publishing, but your operating system does not enforce that. Keep private windows closed and watch each action.
+Viato Desktop can click and type in apps with your desktop permissions. A model can misread a request, pick the wrong window or follow instructions planted on a page. The agent is told to treat everything on screen as untrusted, never to enter credentials or run terminal commands, and to describe and confirm before sending, buying, deleting or publishing. Those are instructions to a model, not guarantees. The app adds three things it enforces itself:
 
-**Stop is in the bar and in the tray menu.** Moving the mouse, typing, or pressing Esc pauses the agent. Stop cancels pending work; it cannot undo a click or keystroke that already reached an app. On Omarchy, set up the [stop shortcut](docs/linux.md) first.
+- Every action is checked before it runs: only the listed kinds of action, positions inside the screenshot, known apps, single keyboard shortcuts.
+- If the agent explains what it is doing while it acts, the app stops and asks you before anything happens.
+- With **Ask before it acts** on (Settings → Preferences), every set of clicks and keystrokes waits for your OK.
+
+Keep private windows closed and watch each action. For anything that matters, turn **Ask before it acts** on.
+
+**Stop is in the bar and in the tray menu.** Moving the mouse, typing, or pressing Esc pauses the agent. The bar steps out of the way while the agent looks at the screen, and Esc is unavailable if another app has claimed it; the tray menu always has Stop. Stop cancels pending work; it cannot undo a click or keystroke that already reached an app, and on Linux a piece of text already handed to the system (up to 60 characters) finishes typing. On Omarchy, set up the [stop shortcut](docs/linux.md) first.
+
+**Voice.** While listening is on, anything the microphone picks up that sounds like speech is treated as a request, including a voice on a call or a video. Speech that matches a built-in command runs it. Use voice where that is acceptable, and press Stop when it is not.
 
 ## What leaves your computer
 
-Everything the app sends goes to Viato (`https://viato.ai`) over HTTPS, and nowhere else. The only other network request is the update check described below.
+Everything the app itself sends goes to Viato (`https://viato.ai`) over HTTPS. The only other request the app makes is the update check described below. An installed app cannot be pointed at another server; only a copy run from source can, and only at a server on the same computer. A sign-in is tied to the server that issued it and is never sent anywhere else.
+
+Opening things in your browser is separate: `open browser` opens your browser's start page (Google on Windows and Linux), and help links open viato.ai or this project's pages. Your sign-in is never part of those.
 
 | When | What is sent |
 | --- | --- |
-| Built-in commands (`scroll down`, `open downloads`, `label …`, `screenshot`, `record 3`) | Nothing. They run on this computer. |
+| A typed built-in command (`scroll down`, `open downloads`, `label …`, `screenshot`, `record 3`) | Nothing. It runs on this computer. |
 | A typed request | Your words, your custom instructions, the last few exchanges, the result of each action, and a screenshot of your primary screen taken for that step. |
-| A spoken request | The audio of that request, to be transcribed. If the words are a built-in command it runs locally; otherwise the transcript is sent like a typed request. |
-| While listening | The microphone is on, but audio is sent only when speech is detected, one request at a time. The screen is not streamed. |
+| A spoken request or command | The audio of what you said, once, when you finish speaking, to be turned into text. If the words are a built-in command it then runs on this computer; otherwise the text is sent like a typed request. |
+| While listening | The microphone is open. Audio is sent only when speech is detected, one request at a time. The screen is not captured until a request needs it, and capture stops when the request ends. |
 | Opening Settings or the bar | Your account line (name, Super Agent name, token balance) is refreshed. |
 
 Screenshots are scaled to at most 1440 pixels on the long side and sent as JPEG. Only the newest screenshot is included with each step.
@@ -30,13 +40,15 @@ You sign in on viato.ai in your browser; the app never sees your password.
 2. After you choose **Connect**, Viato sends your browser to an address on this computer (`127.0.0.1`) with a code that expires in three minutes. The code alone opens nothing.
 3. The app exchanges the code plus its secret for a key for this one computer.
 
-The key is stored encrypted with your system key store (Keychain, Windows Credential Manager, Secret Service or KWallet). The app refuses to sign in if no key store is available. Viato stores only a hash of the key. **Sign out** in the app, or on the Connect page on viato.ai, revokes it; an account keeps at most five computers signed in.
+The key is kept in the app's preferences file, encrypted by the operating system for your user account (Keychain on Mac, DPAPI on Windows, Secret Service or KWallet on Linux). The app refuses to sign in if that is unavailable. This keeps the key from other users of the computer; it does not keep it from other software running under your account. Viato stores only a hash of the key.
+
+**Sign out** in the app removes the key from this computer and tells Viato to revoke it. If Viato cannot be reached, the app says so, and you can sign the computer out from the Connect page on viato.ai. Signing out also clears your custom instructions and setup. An account keeps at most five computers signed in, and an approval code works once.
 
 Only choose **Connect** if you just started sign-in from the app on that computer.
 
 ## Updates
 
-**Check for Updates** asks GitHub for this project's public releases. The request contains no account details, commands or screenshots; GitHub receives your IP address. Daily checks are opt-in. The app asks before downloading and before restarting, and checks each download against the SHA-512 in the release metadata. Mac updates also require a valid signature.
+**Check for Updates** asks GitHub for this project's public releases. The request contains no account details, commands or screenshots; GitHub receives your IP address. Daily checks are opt-in. The app asks before downloading and before restarting, and checks each download against the SHA-512 in the release metadata. Only a signed Mac or Windows build installs an update itself, so the system can check who published it; an unsigned build opens the release page instead. On Linux the AppImage and its checksum come from the same release, so the check cannot protect against a compromised release account.
 
 ## Dependencies
 

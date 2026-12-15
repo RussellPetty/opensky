@@ -19,15 +19,17 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## Staying in control
 
-- Move the mouse, type, or press <kbd>Esc</kbd> and the agent pauses at once. Press <kbd>Esc</kbd> twice to hide the bar.
-- **Stop** is always in the bar and in the tray menu.
-- The agent is told to describe and confirm before it sends, buys, deletes or publishes anything. Your operating system does not enforce that, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
+- Move the mouse, type, or press <kbd>Esc</kbd> and the agent pauses. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
+- **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
+- Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks and keystrokes and approve it first.
+- Whenever the agent explains what it is about to do while doing it, for example before sending, buying or deleting, the app stops and asks you, whatever that setting says.
+- A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 
-## Commands that never leave your computer
+## Built-in commands
 
-These run instantly, use no tokens and send nothing to Viato:
+Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and the command then runs on your computer without involving the agent.
 
-| Type or say | What happens |
+| Command | What happens |
 | --- | --- |
 | `open calculator` · `open downloads` · `open browser` | Opens an app or folder. |
 | `scroll down` · `scroll up 400` · `a little more` | Scrolls under the pointer. |
@@ -37,12 +39,17 @@ These run instantly, use no tokens and send nothing to Viato:
 | `label Look here` | Shows a temporary label on screen. |
 | `screenshot` | Copies the screen to the clipboard. |
 | `record 3` | Saves a short silent video. |
+| `go faster` · `normal speed` | Turns Fast mode on or off. |
+
+`a little more` only repeats a scroll made in the last 15 seconds. At any other time it is sent to the agent like any other request.
 
 Short commands work in many languages. Pick yours in **Settings → Preferences → Language**, or leave it on Automatic.
 
 ## What it costs
 
-The app is free. A request uses your Super Agent's tokens at the same per-token rates as its messages, and a typical step (one screenshot in, one action out) costs a small fraction of a token. Your balance is shown in the bar and under **Settings → Account**, with a link to add more.
+The app is free. A request uses your Super Agent's tokens at the same per-token rates as its messages, and a typical step (one screenshot in, one action out) costs a small fraction of a token. Small amounts add up in the background and appear on your Viato usage as one “Super Agent desktop use” line at a time. Your balance is shown in the bar and under **Settings → Account**, with a link to add more.
+
+**Fast mode** answers about twice as fast and uses tokens at twice the rate, the same as Fast mode for your Super Agent in Viato. Say or type “go faster” to turn it on and “normal speed” to turn it off, or use **Settings → Preferences**.
 
 ## Settings
 
@@ -50,8 +57,10 @@ The app is free. A request uses your Super Agent's tokens at the same per-token 
 
 - **Account**: your Super Agent, token balance, sign out. You can also sign a computer out from the Connect page on viato.ai.
 - **Permissions**: check or fix access, and choose whether to start listening when the app opens.
-- **Preferences**: language, custom instructions, how far the pointer moves before the agent pauses, slower mouse movement.
-- **About**: version and updates. The app asks before downloading an update and again before restarting.
+- **Preferences**: language, custom instructions, Fast mode, asking before it acts, how far the pointer moves before the agent pauses, slower mouse movement.
+- **About**: version and updates. The app asks before downloading an update and again before restarting. A build that is not signed opens the release page instead of installing an update itself.
+
+Signing out clears your custom instructions and setup from this computer, so the next person to sign in starts fresh.
 
 ## Platform notes
 
@@ -61,7 +70,7 @@ The app is free. A request uses your Super Agent's tokens at the same per-token 
 | Windows (x64) | Works with standard apps. Windows protects elevated windows, so the agent can't control those. |
 | Linux (x64) | X11 with `xdotool`, or Omarchy with Hyprland (experimental, one display). [Linux setup](docs/linux.md). |
 
-Sign-in is kept in your system key store (Keychain, Windows Credential Manager, or Secret Service/KWallet on Linux), so on Linux the key store must be unlocked.
+Your sign-in is kept in the app's preferences file, encrypted by your operating system for your user account (Keychain on Mac, DPAPI on Windows, Secret Service or KWallet on Linux). On Linux that key store must be unlocked. This protects the key from other users of the computer, not from other software running as you.
 
 ## Build from source
 
@@ -87,7 +96,7 @@ Installers for all three platforms are built by the [release workflow](.github/w
 
 ## How it works
 
-The app captures a screenshot only when a request needs one, sends it with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. Voice is recorded only while listening is on and is transcribed by Viato.
+The app captures the screen only while a request needs it, sends a screenshot with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. While listening is on, the microphone is open and each thing you say is sent to Viato once, when you finish speaking, to be turned into text.
 
 The Viato side lives in the Viato CRM: `/desktop/connect` (the approval page) and `/api/desktop/*` (sign-in exchange, account, one request step, transcription).
 

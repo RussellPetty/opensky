@@ -72,6 +72,7 @@ function mock(options = {}) {
     if (!state.keys.has(key)) return json(401, { error: "unauthorized" });
     if (url.pathname === "/api/desktop/me") return json(200, profile());
     if (url.pathname === "/api/desktop/session" && req.method === "DELETE") {
+      if (options.revokeFails) return json(503, { error: "Unavailable" });
       state.keys.delete(key);
       return json(200, { ok: true });
     }
@@ -80,21 +81,31 @@ function mock(options = {}) {
     if (url.pathname === "/api/desktop/chat/completions") {
       if (state.status !== 200)
         return json(state.status, { error: "mock", code: options.code });
+      const sent = JSON.parse(body);
+      // The real route refuses anything but the conversation.
+      if (
+        sent.tools ||
+        !["macOS", "Windows", "Linux"].includes(sent.platform) ||
+        sent.messages.some((m) => m.role === "system")
+      )
+        return json(400, { error: "Bad request" });
       const next = state.script.shift() ?? "Done.";
-      state.tokens = Math.max(0, state.tokens - 1);
+      state.tokens = Math.max(0, state.tokens - (sent.fast ? 2 : 1));
+      // A script entry is an answer, a list of steps, or { say, steps }.
+      const steps = Array.isArray(next) ? next : next.steps;
       const message =
         typeof next === "string"
           ? { role: "assistant", content: next }
           : {
               role: "assistant",
-              content: "",
+              content: next.say || "",
               tool_calls: [
                 {
                   id: "call_" + crypto.randomBytes(4).toString("hex"),
                   type: "function",
                   function: {
                     name: "desktop",
-                    arguments: JSON.stringify({ steps: next }),
+                    arguments: JSON.stringify({ steps }),
                   },
                 },
               ],

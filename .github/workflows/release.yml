@@ -22,7 +22,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Viato Desktop ${TAG#v}" --notes "Viato Desktop ${TAG#v}"
+        # A release that is already published is never changed by a re-run.
+        run: |
+          if state=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$state" = "true" || { echo "Release $TAG is already published."; exit 1; }
+          else
+            gh release create "$TAG" --draft --title "Viato Desktop ${TAG#v}" --notes "Viato Desktop ${TAG#v}"
+          fi
 
   build:
     name: Build · ${{ matrix.os }}
@@ -36,6 +42,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     permissions:
       contents: write
+    env:
+      HAS_MAC_CERT: ${{ secrets.CSC_LINK != '' }}
+      HAS_WIN_CERT: ${{ secrets.WIN_CSC_LINK != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,15 +62,30 @@ jobs:
       - name: Build Linux packages
         if: runner.os == 'Linux'
         run: npm run dist:linux
-      - name: Build Mac and Windows installers
-        if: runner.os != 'Linux'
-        # Without certificates the build is unsigned; see CONTRIBUTING.md.
+      # Without certificates the build is unsigned, and an unsigned build never
+      # installs an update itself. See CONTRIBUTING.md.
+      - name: Build Mac installers (signed and notarized)
+        if: runner.os == 'macOS' && env.HAS_MAC_CERT == 'true'
         env:
-          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run dist -- --publish never --config.extraMetadata.signedBuild=true
+      - name: Build Mac installers (unsigned)
+        if: runner.os == 'macOS' && env.HAS_MAC_CERT != 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist -- --publish never
+      - name: Build Windows installers (signed)
+        if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
+        env:
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npm run dist -- --publish never --config.extraMetadata.signedBuild=true
+      - name: Build Windows installers (unsigned)
+        if: runner.os == 'Windows' && env.HAS_WIN_CERT != 'true'
         run: npm run dist -- --publish never
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -85,4 +109,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           shopt -s nullglob
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = "true"
           gh release upload "$GITHUB_REF_NAME" --clobber dist/*.dmg dist/*.zip dist/*.exe dist/*.AppImage dist/*.tar.gz dist/latest*.yml dist/*.blockmap

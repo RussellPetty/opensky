@@ -5,8 +5,8 @@ const { join } = require("node:path");
 const { SuperAgent, failure, keyHeader } = require("../app/super-agent");
 const {
   fromPixels,
+  requireTargets,
   jpegSize,
-  pixelTool,
   validate,
 } = require("../app/commands");
 const { viatoOrigin, page } = require("../app/origin");
@@ -104,16 +104,15 @@ test("the agent is asked for screenshot pixels and its clicks are converted", as
   ]);
   await client.ask("Click Add tokens");
   const first = calls[0].body;
-  assert.match(first.messages[0].content, /pixels of the latest screenshot/);
+  // Viato owns the instructions and the tool. The app sends neither.
+  assert.equal(first.tools, undefined);
+  assert.ok(first.messages.every((m) => m.role !== "system"));
+  assert.ok(["macOS", "Windows", "Linux"].includes(first.platform));
+  assert.equal(first.preferences, "Reply in English.");
+  assert.equal(first.fast, false);
   assert.match(
     first.messages.at(-1).content[0].text,
     /Screenshot: 1440 by 900 pixels\./,
-  );
-  assert.equal(first.tools[0].function.name, "desktop");
-  assert.equal(
-    first.tools[0].function.parameters.properties.steps.items.properties.x
-      .maximum,
-    undefined,
   );
   assert.deepEqual(events.find((e) => e[0] === "act")[1], [
     { action: "click", x: 750, y: 500 },
@@ -129,28 +128,184 @@ test("the agent is asked for screenshot pixels and its clicks are converted", as
   assert.equal(images.length, 1);
 });
 
-test("pixel positions scale to the app's own range and stay inside the screen", () => {
+test("pixel positions scale to the app's own range and never move to an edge", () => {
   const size = { width: 1440, height: 900 };
   assert.deepEqual(
     fromPixels([{ action: "box", x: 720, y: 450, w: 144, h: 90 }], size),
     [{ action: "box", x: 500, y: 500, w: 100, h: 100 }],
   );
-  assert.equal(
-    fromPixels([{ action: "click", x: 99999, y: -5 }], size)[0].x,
-    1000,
-  );
-  assert.equal(
-    fromPixels([{ action: "click", x: 99999, y: -5 }], size)[0].y,
-    0,
-  );
+  // A target outside the screenshot is refused, not clicked at the border.
+  for (const step of [
+    { action: "click", x: 99999, y: 5 },
+    { action: "click", x: 5, y: -1 },
+    { action: "click", x: 5 },
+    { action: "box", x: 1400, y: 10, w: 100, h: 10 },
+    { action: "box", x: 10, y: 10, w: 0, h: 10 },
+    { action: "click", x: NaN, y: 5 },
+  ])
+    assert.throws(
+      () => fromPixels([step], size),
+      /Invalid/,
+      JSON.stringify(step),
+    );
+  // A region flush with the edge is still valid after scaling.
+  validate(fromPixels([{ action: "box", x: 4, y: 0, w: 1436, h: 900 }], size));
+  validate(fromPixels([{ action: "click", x: 1440, y: 900 }], size));
   assert.deepEqual(fromPixels([{ action: "type", text: "hi" }], size), [
     { action: "type", text: "hi" },
   ]);
-  validate(fromPixels([{ action: "click", x: 1439, y: 899 }], size));
-  assert.equal(pixelTool.name, "desktop");
+  // The agent has to say where it clicks. Only a typed "click" may omit it.
+  assert.throws(
+    () => requireTargets([{ action: "click" }]),
+    /Invalid position/,
+  );
+  requireTargets([
+    { action: "click", x: 1, y: 1 },
+    { action: "type", text: "a" },
+  ]);
   assert.deepEqual(jpegSize(frame), size);
   assert.equal(jpegSize("data:image/png;base64,AAAA"), null);
   assert.equal(jpegSize("data:image/jpeg;base64,AAAA"), null);
+  // Not a JPEG at all, even with a frame header inside.
+  const body = Buffer.from(frame.split(",")[1], "base64");
+  body[1] = 0x00;
+  assert.equal(
+    jpegSize("data:image/jpeg;base64," + body.toString("base64")),
+    null,
+  );
+});
+
+test("shortcuts are checked before any step of a batch runs", () => {
+  for (const text of [
+    "primary+l",
+    "enter",
+    "ctrl+shift+tab",
+    "escape",
+    "primary+.",
+    "f5",
+  ])
+    validate([{ action: "press", text }]);
+  for (const text of ["rm -rf /", "enter enter", "a+b+c+d+e+f+g"])
+    assert.throws(
+      () => validate([{ action: "click" }, { action: "press", text }]),
+      /Unsupported shortcut/,
+    );
+});
+
+test("a reply is checked as a whole before anything runs", async () => {
+  for (const call of [
+    {
+      id: 7,
+      type: "function",
+      function: { name: "desktop", arguments: '{"steps":[{"action":"wait"}]}' },
+    },
+    {
+      id: "c",
+      type: "other",
+      function: { name: "desktop", arguments: '{"steps":[{"action":"wait"}]}' },
+    },
+    {
+      id: "c",
+      type: "function",
+      function: { name: "desktop", arguments: { steps: [] } },
+    },
+    {
+      id: "c",
+      type: "function",
+      function: { name: "desktop", arguments: "not json" },
+    },
+    {
+      id: "c",
+      type: "function",
+      function: {
+        name: "desktop",
+        arguments: '{"steps":[{"action":"click"}]}',
+      },
+    },
+  ]) {
+    const reply = Response.json({
+      choices: [{ message: { content: "", tool_calls: [call] } }],
+    });
+    const { client, events } = setup([reply], { act: assert.fail });
+    await client.ask("do it");
+    assert.equal(events.at(-1)[0], "error", JSON.stringify(call));
+  }
+});
+
+test("when the agent explains itself while acting, its words go to the approval step", async () => {
+  const reply = Response.json({
+    choices: [
+      {
+        message: {
+          content: "I’ll send the email now.",
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: {
+                name: "desktop",
+                arguments: '{"steps":[{"action":"click","x":10,"y":10}]}',
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const seen = [];
+  const { client } = setup([reply, answer("Sent.")], {
+    act: async (steps, localOnly, said) => {
+      seen.push([localOnly, said]);
+      return "";
+    },
+  });
+  await client.ask("send it");
+  assert.deepEqual(seen, [[false, "I’ll send the email now."]]);
+});
+
+test("speed changes are the person's: faster, and back again", () => {
+  const { local } = require("../app/commands");
+  for (const text of [
+    "faster",
+    "Go faster.",
+    "Hey Viato, go faster",
+    "fast mode",
+    "speed up",
+  ])
+    assert.deepEqual(local(text), { action: "speed", text: "fast" }, text);
+  for (const text of ["normal speed", "slow down", "turn off fast mode"])
+    assert.deepEqual(local(text), { action: "speed", text: "standard" }, text);
+  assert.equal(local("go faster and click it"), undefined);
+  assert.deepEqual(local("type faster"), { action: "type", text: "faster" });
+});
+
+test("fast mode is sent with the request when the person turned it on", async () => {
+  const { client, calls } = setup([answer("ok")], { fast: () => true });
+  await client.ask("hello");
+  assert.equal(calls[0].body.fast, true);
+});
+
+test("speech is uploaded once, when the person has finished, never mid-sentence", () => {
+  const { Speech } = require("../app/speech");
+  const uploads = [];
+  const speech = new Speech(
+    () => {},
+    (audio) => uploads.push(audio),
+    () => {},
+    16000,
+  );
+  speech.useTranscription(async () => assert.fail("no early transcription"));
+  const block = (level) => {
+    const data = Buffer.alloc(640);
+    for (let i = 0; i < data.length; i += 2) data.writeInt16LE(level, i);
+    return data;
+  };
+  for (let i = 0; i < 10; i++) speech.push(block(8000));
+  for (let i = 0; i < 10; i++) speech.push(block(0)); // a pause mid-sentence
+  for (let i = 0; i < 10; i++) speech.push(block(8000));
+  assert.equal(uploads.length, 0);
+  for (let i = 0; i < 20; i++) speech.push(block(0));
+  assert.equal(uploads.length, 1);
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {
@@ -257,21 +412,25 @@ test("speech is transcribed by Viato and a shortcut skips the agent", async () =
 
 test("the app only ever talks to Viato, and only opens Viato pages", () => {
   assert.equal(viatoOrigin({}), "https://viato.ai");
+  // Running from source may use a server on this computer, and nothing else.
   assert.equal(
-    viatoOrigin({ VIATO_ORIGIN: "http://127.0.0.1:8787" }),
+    viatoOrigin({ VIATO_ORIGIN: "http://127.0.0.1:8787" }, false),
     "http://127.0.0.1:8787",
   );
+  // An installed app ignores the override entirely.
   assert.equal(
-    viatoOrigin({ VIATO_ORIGIN: "https://staging.viato.ai/x" }),
-    "https://staging.viato.ai",
+    viatoOrigin({ VIATO_ORIGIN: "http://127.0.0.1:8787" }, true),
+    "https://viato.ai",
   );
   for (const bad of [
+    "https://staging.viato.ai",
+    "https://evil.example",
     "http://evil.example",
-    "https://user:pw@viato.ai",
+    "http://user:pw@localhost",
     "javascript:alert(1)",
     "nonsense",
   ])
-    assert.equal(viatoOrigin({ VIATO_ORIGIN: bad }), "https://viato.ai");
+    assert.equal(viatoOrigin({ VIATO_ORIGIN: bad }, false), "https://viato.ai");
   assert.equal(page("tokens", {}), "https://viato.ai/settings?tab=billing");
   assert.throws(() => page("https://evil.example", {}));
   assert.throws(() => page("constructor", {}));
