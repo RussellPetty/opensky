@@ -36,4 +36,4 @@ Builds are unsigned until you add your own certificates as repository secrets:
 | macOS signing and notarization | `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |
 | Windows signing | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` |
 
-Unsigned builds work, but Mac users must open them with right-click → Open the first time, and neither Mac nor Windows will install an update from inside the app: it opens the release page instead. That is deliberate, because without a signature the system cannot check who published an update.
+Without certificates the Mac build is only sealed with an ad-hoc signature: the first time, macOS blocks it and people have to allow it under System Settings → Privacy & Security → Open Anyway, and they grant permissions again after each new version. Windows shows a SmartScreen warning. Also, neither Mac nor Windows will install an update from inside the app: it opens the release page instead. That is deliberate, because without a signature the system cannot check who published an update.

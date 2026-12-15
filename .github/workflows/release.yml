@@ -73,11 +73,13 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run dist -- --publish never --config.extraMetadata.signedBuild=true
-      - name: Build Mac installers (unsigned)
+      # No certificate: seal the app with an ad-hoc signature. Without any seal
+      # macOS calls a downloaded app damaged and forgets its permissions.
+      - name: Build Mac installers (ad-hoc signed)
         if: runner.os == 'macOS' && env.HAS_MAC_CERT != 'true'
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run dist -- --publish never
+        run: |
+          npm run dist -- --publish never --config.mac.identity=- --config.mac.hardenedRuntime=false
+          codesign --verify --deep --strict "dist/mac-arm64/Viato Desktop.app"
       - name: Build Windows installers (signed)
         if: runner.os == 'Windows' && env.HAS_WIN_CERT == 'true'
         env:
