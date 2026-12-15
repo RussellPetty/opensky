@@ -109,7 +109,6 @@ class SuperAgent {
     this.turn = turn;
     try {
       if (audio) {
-        this.arm();
         this.status("Listening…");
         text = await this.speech.transcript(audio, turn.signal, pending);
         if (turn.signal.aborted) return;

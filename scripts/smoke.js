@@ -138,6 +138,27 @@ const opened = [];
   );
   console.log("Local command stayed local");
 
+  // Right after setup the app's own window was in front. A command must still
+  // hand the keyboard back instead of reading that as the person taking over.
+  if (process.platform !== "linux") {
+    const { app: electronApp } = require("electron");
+    await run(bar, "input.focus()");
+    bar.focus();
+    await wait(300);
+    console.log("Before the command: bar focused", bar.isFocused());
+    await run(bar, 'input.value="scroll down"; $("command").requestSubmit()');
+    await wait(1500);
+    const said = await run(bar, '$("answer").textContent');
+    console.log(
+      "After the command: bar focused",
+      bar.isFocused(),
+      "| said:",
+      said,
+    );
+    assert.doesNotMatch(said, /took control/);
+    console.log("A command after setup was not mistaken for taking over");
+  }
+
   // Requests to the agent need a screenshot. Hosted Mac and Windows runners
   // have no screen-recording grant, so that part runs where a display is ours.
   if (process.platform === "linux" || process.env.SMOKE_SCREEN) {
@@ -186,6 +207,27 @@ const opened = [];
     await run(bar, 'input.value="normal speed"; $("command").requestSubmit()');
     await until(bar, '$("fast").hidden');
     console.log("Fast mode switched by command");
+
+    // Moving the mouse while the agent is only thinking is not taking over.
+    server.state.delay = 1500;
+    server.state.script.push("Still here.");
+    await run(
+      bar,
+      'input.value="Think about it"; $("command").requestSubmit()',
+    );
+    await wait(700);
+    for (const x of [300, 500, 700]) {
+      require("node:child_process").execFileSync("xdotool", [
+        "mousemove",
+        String(x),
+        "600",
+      ]);
+      await wait(120);
+    }
+    await until(bar, '/Still here|took control/.test($("answer").textContent)');
+    assert.equal(await run(bar, '$("answer").textContent'), "Still here.");
+    server.state.delay = 0;
+    console.log("Moving the mouse while it thinks is fine");
 
     // When the agent explains itself while acting, nothing happens until
     // the person says yes. Saying no ends the request with nothing changed.

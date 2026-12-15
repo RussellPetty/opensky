@@ -83,6 +83,7 @@ function mock(options = {}) {
       if (state.status !== 200)
         return json(state.status, { error: "mock", code: state.code });
       const sent = JSON.parse(body);
+      if (state.delay) await new Promise((r) => setTimeout(r, state.delay));
       // The real route refuses anything but the conversation.
       if (
         sent.tools ||

@@ -39,7 +39,6 @@ const { Visibility } = require("./visibility");
 const {
   pointerMode,
   movedDuringAction,
-  watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
 const name = "Viato Desktop";
@@ -378,6 +377,17 @@ async function release() {
   }
   bar.blur();
   if (previous) driver.focus?.(previous);
+  // After setup or Settings the whole app is active on a Mac, and blur alone
+  // hands the focus straight back to the bar. Step behind the app the person
+  // was using, then show the bar again without taking the focus.
+  if (mac) {
+    await delay(30);
+    if (!bar.isFocused()) return;
+    app.hide();
+    await delay(60);
+    app.show();
+    await delay(30);
+  }
 }
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
@@ -454,32 +464,19 @@ function disarm() {
   clearInterval(monitor);
   monitor = null;
 }
+// While the agent is only thinking, moving the mouse changes nothing, and
+// clicking the bar has its own buttons. Typing in another app does mean the
+// person is busy there. Once it acts, act() checks the pointer as well.
 function arm() {
   disarm();
-  const moved = watchMovement(config.pointerMode);
-  let reading = false;
-  const id = (monitor = setInterval(
-    async () => {
-      if (reading) return;
-      reading = true;
-      let current;
-      try {
-        current = await cursor();
-      } catch (e) {
-        if (id === monitor) stop(e.message);
-        return;
-      } finally {
-        reading = false;
-      }
-      if (id !== monitor) return;
-      if (bar.isDestroyed()) return disarm();
-      if (moved(current) || driver.typing() || bar.isFocused()) {
-        live?.interrupt();
-        finish("Paused · You took control");
-      }
-    },
-    driver.hypr ? 140 : 45,
-  ));
+  const id = (monitor = setInterval(() => {
+    if (id !== monitor) return;
+    if (bar.isDestroyed()) return disarm();
+    if (driver.typing() && !bar.isFocused()) {
+      live?.interrupt();
+      finish("Paused · You started typing");
+    }
+  }, 45));
 }
 let requestId = 0;
 const requests = new Map();
@@ -762,6 +759,8 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   // After an approval the pointer was put back; moving it since is taking over.
+  // Never act with the bar in front, for example after it was clicked.
+  await release();
   let last = restored || (await cursor()),
     result = "";
   const check = async () => {
@@ -774,6 +773,14 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
     )
       throw Error("Paused · You took control");
     return current;
+  };
+  // The system moves the pointer a moment after it is asked to.
+  const arrive = async () => {
+    for (let i = 0; i < 12; i++) {
+      const at = await cursor();
+      if (Math.abs(at.x - last.x) <= 1 && Math.abs(at.y - last.y) <= 1) return;
+      await delay(10);
+    }
   };
   for (const s of validate(steps)) {
     const a = s.action;
@@ -855,6 +862,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
         );
         if (frames > 1) await delay(12);
       }
+      await arrive();
       if (a.includes("click")) await delay(15);
       if (
         a.includes("click") ||
@@ -880,6 +888,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
           await driver.move(
             mac || driver.hypr ? last : screen.dipToScreenPoint(last),
           );
+          await arrive();
           if (await moved()) return stoppedEarly;
           observed = await check();
         }
