@@ -226,7 +226,8 @@ class SuperAgent {
         messages.push(
           {
             role: "assistant",
-            content: said.slice(0, 4000),
+            // Kept short: twenty steps of history have to fit in one request.
+            content: said.slice(0, 600),
             tool_calls: [
               {
                 id: call.id,
