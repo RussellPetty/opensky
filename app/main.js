@@ -170,6 +170,7 @@ function remember(profile) {
 let profileCheck = 0;
 // Counts account checks and losses of the agent. Only the latest counts.
 let profileTurn = 0;
+let profileSeen = 0;
 // Keep the agent name and token balance current without slowing a request.
 async function refreshProfile(force = false) {
   const key = readKey(config, safeStorage);
@@ -181,9 +182,10 @@ async function refreshProfile(force = false) {
     const profile = await me(key);
     // An answer for a key that has since been replaced says nothing about now.
     if (readKey(config, safeStorage) !== key) return publish();
-    // A loss always counts. Good news only does if nothing newer is known.
+    // Answers can arrive out of order. One older than what is known is stale.
     if (!profile) signOutLocally();
-    else if (turn === profileTurn || !profile.ready) {
+    else if (turn > profileSeen) {
+      profileSeen = turn;
       const was = ready();
       remember(profile);
       // The agent went away: nothing may keep running for this account.
@@ -220,16 +222,25 @@ function withoutAccount(current) {
 }
 function signOutLocally() {
   account++;
-  profileTurn++;
+  profileSeen = ++profileTurn;
+  endPanelChecks();
   // In memory first: signed out means signed out, even if the disk is full.
   config = withoutAccount(config);
+  let stored = true;
   try {
     write(config);
-  } catch (e) {
-    console.warn("Could not save preferences.", e.message);
+  } catch {
+    // Losing the preferences beats the sign-in coming back at the next start.
+    try {
+      fs.rmSync(configPath, { force: true });
+    } catch (e) {
+      stored = false;
+      console.warn("Could not remove the saved sign-in.", e.message);
+    }
   }
   stop();
   ui("clear");
+  return stored;
 }
 let signInAttempt = 0;
 // Counts sign-ins and sign-outs, so a setting saved for one account can never
@@ -268,13 +279,13 @@ handle("cancelSignIn", PANEL, () => cancelSignIn());
 handle("signOut", PANEL, async () => {
   cancelSignIn();
   const key = readKey(config, safeStorage);
-  signOutLocally();
+  const stored = signOutLocally();
   const revoked = key ? await revoke(key) : true;
   const state = publish();
   bar.hide();
   openPanel("welcome");
   // Signed out here either way. Say so if Viato could not be told.
-  return { ...state, revoked };
+  return { ...state, revoked, stored };
 });
 handle("account", PANEL, () => refreshProfile(true));
 handle("open", BOTH, (_, target) => shell.openExternal(page(target)));
@@ -591,32 +602,45 @@ function settleApproval(id, value) {
 listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
 let seenWindow = null;
 // Which window is in front, where the platform can say (Windows and X11).
-// null: this platform cannot, so the check is skipped. "unknown": no answer
-// this time, which never counts as a match.
+// null: this platform cannot, so the check is skipped. Throws when there is
+// no answer: input is then not sent anywhere.
 async function frontWindow() {
+  if (process.platform !== "win32" && (!linux || driver.hypr)) return null;
+  // There is briefly no front window while one hands over to another.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await delay(80);
+    const id = await frontWindowNow();
+    if (id) return id;
+  }
+  throw Error(
+    "Couldn’t tell which window is in front. Click the one you want, then ask again.",
+  );
+}
+async function frontWindowNow() {
   if (process.platform === "win32") {
     try {
       const front = driver.active();
-      return front ? String(require("koffi").address(front)) : "unknown";
+      return front ? String(require("koffi").address(front)) : "";
     } catch {
-      return "unknown";
+      return "";
     }
   }
-  if (!linux || driver.hypr) return null;
-  // Window managers that do not publish the active window still have a focus.
-  for (const ask of ["getactivewindow", "getwindowfocus"]) {
-    try {
-      const { stdout } = await promisify(execFile)("xdotool", [ask], {
-        timeout: 1000,
-      });
-      if (/^\d+$/.test(stdout.trim())) return ask + ":" + stdout.trim();
-    } catch (e) {
-      // Looking again would not help, so this ends the request.
-      if (e.code === "ENOENT")
-        throw Error("Install xdotool to use this command.");
-    }
+  const ask = async (command) => {
+    const { stdout } = await promisify(execFile)("xdotool", [command], {
+      timeout: 1000,
+    });
+    return /^\d+$/.test(stdout.trim()) ? command + ":" + stdout.trim() : "";
+  };
+  try {
+    return await ask("getactivewindow");
+  } catch (e) {
+    if (e.code === "ENOENT")
+      throw Error("Install xdotool to use this command.");
+    // Only a desktop that never publishes the active window falls back to the
+    // keyboard focus. Elsewhere "none" means none.
+    if (!/support _NET_ACTIVE_WINDOW/i.test(e.stderr || "")) return "";
+    return ask("getwindowfocus").catch(() => "");
   }
-  return "unknown";
 }
 // Show what is about to happen and wait for a yes. Used when the person has
 // asked to approve each action, and whenever the agent explains itself while
@@ -714,8 +738,7 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
   let expected = localOnly ? null : seenWindow;
   const moved = async () => {
     if (!expected) return false;
-    const now = await frontWindow();
-    return now === "unknown" || now !== expected;
+    return (await frontWindow()) !== expected;
   };
   if (planned.length && (await moved()))
     return "Not done: a different window came to the front first. Look at the new screen before deciding what to do.";
@@ -832,11 +855,21 @@ async function act(steps, localOnly = false, said = "", spoken = false) {
       observed = await check();
       if (process.platform === "win32")
         alignWindowsPointer(last, observed, screen, driver.move, mode);
-      else if (observed.x !== last.x || observed.y !== last.y)
-        // A nudge too small to count as taking over must not shift the target.
-        await driver.move(
-          mac || driver.hypr ? last : screen.dipToScreenPoint(last),
-        );
+      else {
+        // A nudge too small to count as taking over must not shift the
+        // target. Put the pointer back, then look at everything once more.
+        const off = () =>
+          Math.abs(observed.x - last.x) > 1 ||
+          Math.abs(observed.y - last.y) > 1;
+        for (let i = 0; i < 3 && off(); i++) {
+          await driver.move(
+            mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+          );
+          if (await moved()) return stoppedEarly;
+          observed = await check();
+        }
+        if (off()) throw Error("Paused · You took control");
+      }
     }
     if (a.includes("click")) {
       expected = null;
@@ -907,7 +940,7 @@ function connect() {
     error: (message, action) => {
       if (action === "signin") signOutLocally();
       if (action === "agent" && config.profile) {
-        profileTurn++;
+        profileSeen = ++profileTurn;
         remember({ ...config.profile, ready: false });
       }
       stop(message);
@@ -930,6 +963,7 @@ function connect() {
       await settled;
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
+      // Questions still work without it; acting needs an answer (see act).
       const front = await frontWindow().catch(() => "unknown");
       if (token !== epoch) return "";
       seenWindow = front;

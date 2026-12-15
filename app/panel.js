@@ -132,7 +132,15 @@ async function signOut() {
   const state = await viato.invoke("signOut");
   apply(state);
   view("welcome");
-  if (state.revoked === false)
+  if (state.stored === false)
+    problem(
+      "welcomeError",
+      "Your sign-in couldn’t be removed from this computer’s disk, so it may come back the next time Viato Desktop starts. Free up space or check the folder’s permissions, then sign out again." +
+        (state.revoked === false
+          ? " Until then, sign this computer out from the Connect page on viato.ai."
+          : ""),
+    );
+  else if (state.revoked === false)
     problem(
       "welcomeError",
       "You’re signed out here, but Viato couldn’t be reached to confirm it. To be sure, open the Connect page on viato.ai and sign this computer out there.",
@@ -249,7 +257,9 @@ async function checkAccess(names) {
   const errors = [];
   try {
     await refreshPermissions();
+    const run = accessRun;
     for (const name of names) {
+      if (run !== accessRun) break;
       if (ready(name, prefs.permissions[name])) continue;
       if (prefs.permissions[name] === "help" && names.length > 1) {
         errors.push(
@@ -319,6 +329,8 @@ let saveTimer;
 // Counts changes, and remembers at which one closing met a failed save.
 let edits = 0;
 let failed = -1;
+let leaving = false;
+let accessRun = 0;
 // Settings the person has changed that are not safely stored yet. Only these
 // are sent, and only these are protected from updates that arrive meanwhile.
 const dirty = new Map();
@@ -343,11 +355,13 @@ async function saveNow() {
   try {
     const next = await viato.invoke("save", {
       account: prefs.account,
-      ...Object.fromEntries(sent),
+      ...Object.fromEntries(
+        [...sent].map(([name, edit]) => [name, edit.value]),
+      ),
     });
     // A field changed again while this was saving stays pending.
-    for (const [name, value] of sent)
-      if (dirty.get(name) === value) dirty.delete(name);
+    for (const [name, edit] of sent)
+      if (dirty.get(name) === edit) dirty.delete(name);
     apply(next);
     $("saved").textContent = "Saved";
     setTimeout(() => ($("saved").textContent = ""), 1600);
@@ -355,8 +369,8 @@ async function saveNow() {
   } catch (e) {
     // Show what is really in force. A switch must never look on when it is
     // not, or come back later by itself. Written instructions are kept to retry.
-    for (const [name, value] of sent)
-      if (name !== "preferences" && dirty.get(name) === value)
+    for (const [name, edit] of sent)
+      if (name !== "preferences" && dirty.get(name) === edit)
         dirty.delete(name);
     apply(await viato.invoke("settings").catch(() => prefs));
     $("saved").textContent = "Not saved. " + reason(e);
@@ -365,7 +379,8 @@ async function saveNow() {
 }
 function save(name) {
   edits++;
-  dirty.set(name, fields[name]());
+  // A fresh entry each time, so an older save never settles a newer choice.
+  dirty.set(name, { value: fields[name]() });
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 350);
 }
@@ -399,16 +414,28 @@ $("checkUpdates").onclick = async () => {
 };
 // Nothing typed in Settings is lost by closing the window.
 async function close() {
+  if (leaving) return;
+  leaving = true;
+  // A permission check still under way ends with the window.
+  accessRun++;
   // Everything is saved before the window goes, including what is changed
   // while an earlier save is still running.
-  let seen, ok;
-  do {
-    seen = edits;
-    ok = await saveNow();
-  } while (seen !== edits);
-  // Stay open on a failed save, so the person sees it. Asking again closes.
+  let seen,
+    ok = true;
+  try {
+    do {
+      seen = edits;
+      if (!(await saveNow())) ok = false;
+    } while (seen !== edits);
+  } finally {
+    leaving = false;
+  }
+  // Stay open when anything failed, so the person sees it. Asking again closes.
   if (!ok && failed !== seen) {
     failed = seen;
+    if (!$("saved").textContent.startsWith("Not saved"))
+      $("saved").textContent =
+        "Not saved: one of your changes failed. The settings shown are the ones in force.";
     return;
   }
   if (signingIn) cancelSignIn();
