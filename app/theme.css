@@ -1,0 +1,228 @@
+/* Viato's tokens, type and controls. Shared by the bar and the window. */
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: block;
+  src: url("fonts/outfit-latin.woff2") format("woff2");
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+    U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: block;
+  src: url("fonts/outfit-latin-ext.woff2") format("woff2");
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light dark;
+  --amber: #fdc121;
+  --lime: #d0ce21;
+  --green: #21bd71;
+  --cyan: #07c0d4;
+  --navy: #072c48;
+  --green-ink: light-dark(#157a5e, #5fe0a6);
+  --gold-ink: light-dark(#8a6d00, #fdc121);
+  --red: light-dark(#c93a3a, #ff8f8f);
+
+  --ink: light-dark(#1a1a1a, #f3f7fa);
+  --muted: light-dark(#5c6970, #a9b8c4);
+  --faint: light-dark(#8b979d, #7c8d9a);
+  --surface: light-dark(#ffffff, #0f2234);
+  --sunken: light-dark(#f4f7f8, #0a1a29);
+  --line: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+  --line-strong: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.2));
+  --hover: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.08));
+  --button: light-dark(#1a1a1a, #f3f7fa);
+  --button-ink: light-dark(#ffffff, #0f2234);
+  --tint: light-dark(rgba(33, 189, 113, 0.12), rgba(33, 189, 113, 0.2));
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.14);
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+body {
+  font:
+    15px/1.5 "Outfit",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif;
+  color: var(--ink);
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+[hidden] {
+  display: none !important;
+}
+img {
+  -webkit-user-drag: none;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  -webkit-app-region: no-drag;
+}
+button {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* The mascot always sits on a white circle. */
+.face {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    var(--shadow-sm);
+}
+.face img {
+  width: 70%;
+  height: 70%;
+  object-fit: contain;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 50px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    transform 0.2s var(--ease),
+    background 0.2s var(--ease),
+    box-shadow 0.2s var(--ease);
+}
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.btn.primary {
+  background: var(--button);
+  color: var(--button-ink);
+}
+.btn.primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+.btn.secondary {
+  border: 1.5px solid var(--line-strong);
+}
+.btn.secondary:hover:not(:disabled) {
+  background: var(--hover);
+}
+.btn.ghost {
+  padding: 0 14px;
+  color: var(--green-ink);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--tint);
+}
+.btn.small {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.btn.danger {
+  color: var(--red);
+}
+
+/* Four solid brand colors, never blended. */
+.stripe {
+  display: flex;
+  height: 3px;
+  overflow: hidden;
+}
+.stripe i {
+  flex: 1;
+}
+.stripe i:nth-child(4n + 1) {
+  background: var(--amber);
+}
+.stripe i:nth-child(4n + 2) {
+  background: var(--lime);
+}
+.stripe i:nth-child(4n + 3) {
+  background: var(--green);
+}
+.stripe i:nth-child(4n) {
+  background: var(--cyan);
+}
+
+.spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2.5px solid var(--line-strong);
+  border-top-color: var(--green);
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

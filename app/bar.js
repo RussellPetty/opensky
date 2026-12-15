@@ -1,17 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const input = $("prompt");
-const defaultPrompt = input.placeholder;
-let wording;
-function applyLanguage(settings) {
-  const entry = settings.languages.find((l) => l.id === settings.language);
-  wording = entry?.status;
-  input.lang = $("answer").lang = entry?.id || "";
-  input.placeholder =
-    entry?.examples && entry.id !== "en"
-      ? "“" + entry.examples[0] + "”"
-      : tr(defaultPrompt);
-  refresh();
-}
+let prefs, wording;
 let voice = false,
   busy = false,
   stream,
@@ -19,52 +8,93 @@ let voice = false,
   recorder,
   display,
   opening,
+  pendingAction,
   version = 0;
 const video = document.createElement("video");
 video.muted = true;
 new ResizeObserver(() =>
-  sky.send("resize", document.querySelector("main").offsetHeight + 32),
+  viato.send("resize", document.querySelector("main").offsetHeight + 36),
 ).observe(document.querySelector("main"));
+
+const actions = {
+  signin: "Sign in",
+  tokens: "Add tokens",
+  agent: "Open Viato",
+};
+function apply(settings) {
+  prefs = settings;
+  const entry = settings.languages.find((l) => l.id === settings.language);
+  wording = entry?.status;
+  input.lang = $("answer").lang = entry?.id || "";
+  const profile = settings.profile;
+  const agent = profile?.agent || "your Super Agent";
+  input.placeholder =
+    entry?.examples && entry.id !== "en"
+      ? "“" + entry.examples[0] + "”"
+      : "Ask " + agent + " to do something…";
+  $("agent").textContent = profile ? profile.agent : "Not signed in";
+  $("identity").classList.toggle("offline", !profile);
+  const tokens = $("tokens");
+  tokens.textContent = !profile
+    ? ""
+    : profile.unlimited
+      ? "Unlimited tokens"
+      : profile.tokens == null
+        ? ""
+        : profile.tokens.toLocaleString("en-US") +
+          (profile.tokens === 1 ? " token" : " tokens");
+  tokens.classList.toggle(
+    "low",
+    !!profile &&
+      !profile.unlimited &&
+      profile.tokens != null &&
+      profile.tokens < 100,
+  );
+  refresh();
+}
 function refresh() {
   const text = !!input.value.trim();
   $("go").classList.toggle("text", text);
-  $("go").classList.toggle("voice", voice);
-  $("go").title = text
-    ? tr("Run command")
-    : voice
-      ? tr("End voice")
-      : tr("Start voice");
+  $("go").classList.toggle("voice", voice && !text);
+  $("go").title = text ? "Send" : voice ? "End voice" : "Start voice";
   $("go").setAttribute("aria-label", $("go").title);
   $("stop").hidden = !busy && !voice;
+  $("gear").hidden = busy || voice;
+  $("progress").hidden = !busy;
   $("state").textContent = voice
-    ? prefs?.liveModels?.[prefs.provider] || prefs?.provider === "minicpm"
-      ? tr("Sharing mic + screen")
-      : wording?.listening || tr("Listening")
+    ? wording?.listening || "Listening"
     : busy
-      ? wording?.working || tr("Working")
+      ? wording?.working || "Working"
       : "";
   $("identity").classList.toggle("listening", voice);
 }
 function status(text) {
+  // Listening is already shown beside the agent's name.
+  if (text === "Listening…") text = "";
   $("response").hidden = !text;
-  $("answer").textContent =
-    wording && text === "Listening…"
-      ? wording.listening + "…"
-      : wording && text === "Done"
-        ? wording.done
-        : text;
+  $("answer").textContent = wording && text === "Done" ? wording.done : text;
   $("answer").scrollTop = $("answer").scrollHeight;
+  if (!text) action();
 }
-function fail(e) {
-  status(
-    e.message.replace(/^Error invoking remote method '[^']+': Error: /, ""),
-  );
+function action(name) {
+  pendingAction = Object.hasOwn(actions, name || "") ? name : null;
+  $("action").hidden = !pendingAction;
+  $("action").textContent = pendingAction ? actions[pendingAction] : "";
 }
-input.oninput = () => {
-  refresh();
-  if (input.value.length === 1 && $("settings").hidden) sky.send("warm");
+$("action").onclick = () => {
+  const name = pendingAction;
+  status("");
+  if (name === "signin") viato.send("panel", "account");
+  else viato.invoke("open", name);
 };
+const reason = (e) =>
+  e.message.replace(/^Error invoking remote method '[^']+': Error: /, "");
+function fail(e) {
+  status(reason(e));
+}
+input.oninput = refresh;
 $("dismiss").onclick = () => status("");
+$("gear").onclick = () => viato.send("panel");
 function release() {
   version++;
   if (recorder?.state === "recording") recorder.stop();
@@ -85,7 +115,7 @@ function reset() {
 }
 async function startVoice(automatic) {
   const v = version;
-  const session = await sky.invoke("voice", automatic);
+  const session = await viato.invoke("voice", automatic);
   if (v !== version || !session) return;
   voice = true;
   refresh();
@@ -98,15 +128,17 @@ async function startVoice(automatic) {
   }
   stream = mic;
   stream.getAudioTracks()[0].onended = () => {
-    if (stream === mic) sky.send("stop");
+    if (stream === mic) viato.send("stop");
   };
-  context = new AudioContext({ sampleRate: session.rate || 24000 });
+  context = new AudioContext({ sampleRate: session.rate });
   await context.audioWorklet.addModule("audio.js");
   if (v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
   processor.port.onmessage = (e) => {
-    if (voice && v === version) sky.send("audio", e.data);
+    if (voice && v === version) viato.send("audio", e.data);
   };
+  // The worklet writes no output, so nothing is played back. It still has to
+  // reach the destination for the browser to keep pulling audio through it.
   context
     .createMediaStreamSource(stream)
     .connect(processor)
@@ -116,37 +148,30 @@ async function startVoice(automatic) {
 }
 $("command").onsubmit = async (e) => {
   e.preventDefault();
-  if (!$("settings").hidden) return;
   if (input.value.trim()) {
-    sky.send("command", input.value);
+    status("");
+    viato.send("command", input.value);
     input.value = "";
     refresh();
-  } else if (voice) sky.send("stop");
+  } else if (voice) viato.send("stop");
   else await beginVoice();
 };
 async function beginVoice(automatic = false) {
   const requested = version;
   try {
-    if (!prefs?.onboarded) {
-      await openSettings();
-      return;
-    }
     await startVoice(automatic);
   } catch (e) {
     // Stop can close the AudioContext while addModule is still loading.
     // A cancelled start must never shut down the next recording.
     if (requested !== version) return;
-    sky.send("stop");
+    viato.send("stop");
     setTimeout(() => fail(e), 60);
   }
 }
-$("stop").onclick = () => sky.send("stop");
+$("stop").onclick = () => viato.send("stop");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
-  if (e.key === "Escape") {
-    if (!$("settings").hidden) $("back").click();
-    else sky.send("hide");
-  }
+  if (e.key === "Escape") viato.send("hide");
 };
 function capture() {
   if (opening) return opening;
@@ -162,7 +187,7 @@ function capture() {
     }
     display = s;
     s.getVideoTracks()[0].onended = () => {
-      if (s === display) sky.send("stop");
+      if (s === display) viato.send("stop");
     };
     video.srcObject = s;
     await video.play();
@@ -208,23 +233,16 @@ async function media(kind, arg) {
   );
   return kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
 }
-sky.on("ui", async (name, data) => {
-  if (name === "updateProgress") {
-    $("checkUpdates").disabled = !!data;
-    $("updateStatus").textContent = data || tr("Updates from GitHub");
-    return;
-  }
+viato.on("ui", async (name, data) => {
   switch (name) {
-    case "setup":
-      input.value = data;
-      refresh();
-      if ($("settings").hidden) $("gear").click();
+    case "settings":
+      apply(data);
       break;
-    case "reconnect":
-      if ($("settings").hidden) openSettings(null, true);
+    case "listen":
+      beginVoice();
       break;
-    case "model":
-      displayModel(prefs.provider, data);
+    case "action":
+      action(data);
       break;
     case "focus":
       input.focus();
@@ -234,6 +252,7 @@ sky.on("ui", async (name, data) => {
       break;
     case "busy":
       busy = data;
+      if (busy) action();
       refresh();
       break;
     case "reset":
@@ -247,10 +266,17 @@ sky.on("ui", async (name, data) => {
       break;
     case "media":
       try {
-        sky.send("result", data.id, await media(data.kind, data.arg));
+        viato.send("result", data.id, await media(data.kind, data.arg));
       } catch (e) {
-        sky.send("result", data.id, null, e.message);
+        viato.send("result", data.id, null, e.message);
       }
   }
 });
+viato
+  .invoke("settings")
+  .then(async (saved) => {
+    apply(saved);
+    if (saved.onboarded && saved.autoListen) await beginVoice(true);
+  })
+  .catch(fail);
 input.focus();

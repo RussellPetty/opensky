@@ -1,10 +1,10 @@
 {
-  "name": "opensky",
-  "productName": "Opensky",
-  "version": "0.6.3",
+  "name": "viato-desktop",
+  "productName": "Viato Desktop",
+  "version": "1.0.0",
   "private": true,
-  "description": "Control your desktop by voice or text",
-  "author": "Saad Kamal and Opensky contributors",
+  "description": "Your Viato Super Agent on your desktop, by voice or text",
+  "author": "Viato",
   "main": "app/main.js",
   "scripts": {
     "start": "node scripts/start.js",
@@ -14,32 +14,19 @@
     "smoke": "node scripts/start.js scripts/smoke.js",
     "check": "prettier --check app scripts test package.json && node --test",
     "audit:deps": "node scripts/check-dependencies.js && npm audit --include=dev --include=optional --include=peer --audit-level=moderate && npm audit signatures",
-    "dist:linux": "electron-builder --linux AppImage --x64 --publish never --config.appImage.artifactName='Opensky-${version}-linux-x64.${ext}' && electron-builder --linux tar.gz --x64 --publish never",
-    "test:chatgpt": "node scripts/start.js scripts/check-chatgpt.js",
-    "test:gemini": "node scripts/check-gemini.js",
-    "test:local": "node scripts/start.js scripts/check-local.js",
-    "results": "node scripts/results.js",
-    "post": "node scripts/post.js",
-    "verify:mac": "bash scripts/verify-mac.sh",
-    "assets": "node scripts/assets.js",
-    "demo-previews": "node scripts/start.js scripts/demo-previews.js",
-    "screenshots": "node scripts/start.js scripts/screenshots.js",
-    "costs": "node scripts/costs.js"
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never --config.appImage.artifactName='Viato-Desktop-${version}-linux-x64.${ext}' && electron-builder --linux tar.gz --x64 --publish never",
+    "mock": "node scripts/mock-viato.js"
   },
   "build": {
-    "appId": "app.opensky.desktop",
+    "appId": "ai.viato.desktop",
     "files": [
       "app/**",
-      "assets/**",
-      "!node_modules/@tesseract.js-data/eng/4.0.0/**"
+      "assets/**"
     ],
     "npmRebuild": false,
     "publish": {
       "provider": "generic",
-      "url": "https://github.com/saadkamal/opensky/releases/latest/download/",
-      "publisherName": [
-        "Monstar Lab Pte Ltd"
-      ]
+      "url": "https://github.com/RussellPetty/opensky/releases/latest/download/"
     },
     "mac": {
       "target": [
@@ -53,15 +40,15 @@
         "\\.(pak|bin|dat|car|asar|icns)$"
       ],
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Opensky listens while voice control is active."
+        "NSMicrophoneUsageDescription": "Viato Desktop listens while voice control is on."
       },
       "files": [
         "app/**",
         "assets/**",
-        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/@koromix/koffi-win32-*/**",
         "!node_modules/@koromix/koffi-linux-*/**"
-      ]
+      ],
+      "category": "public.app-category.productivity"
     },
     "win": {
       "target": [
@@ -71,7 +58,6 @@
       "files": [
         "app/**",
         "assets/**",
-        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/@koromix/koffi-darwin-*/**",
         "!node_modules/@koromix/koffi-linux-*/**"
       ]
@@ -84,20 +70,19 @@
         "tar.gz"
       ],
       "category": "Utility",
-      "executableName": "opensky",
+      "executableName": "viato-desktop",
       "files": [
         "app/**",
         "assets/**",
-        "!node_modules/@tesseract.js-data/eng/4.0.0/**",
         "!node_modules/koffi/**",
         "!node_modules/@koromix/**"
       ],
       "extraResources": [
-        "packaging/omarchy/opensky.lua",
+        "packaging/omarchy/viato.lua",
         "assets/icon.png"
       ]
     },
-    "artifactName": "Opensky-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Viato-Desktop-${version}-${os}-${arch}.${ext}",
     "extraResources": [
       "LICENSE"
     ],
@@ -109,32 +94,27 @@
       "oneClick": true,
       "perMachine": false,
       "packElevateHelper": false,
-      "artifactName": "Opensky-${version}-win-${arch}-Setup.exe"
+      "artifactName": "Viato-Desktop-${version}-win-${arch}-Setup.exe"
     }
   },
   "devDependencies": {
     "@electron/asar": "4.3.4",
-    "@resvg/resvg-js": "^2.6.2",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
-    "marked": "18.4.1",
     "prettier": "^3.10.3"
   },
   "dependencies": {
-    "@tesseract.js-data/eng": "1.0.0",
     "electron-updater": "6.8.11",
-    "koffi": "^3.5.0",
-    "tesseract-wasm": "0.11.0",
-    "ws": "^8.23.2"
+    "koffi": "^3.5.0"
   },
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/saadkamal/opensky.git"
+    "url": "git+https://github.com/RussellPetty/opensky.git"
   },
-  "homepage": "https://github.com/saadkamal/opensky",
+  "homepage": "https://viato.ai",
   "bugs": {
-    "url": "https://github.com/saadkamal/opensky/issues"
+    "url": "https://github.com/RussellPetty/opensky/issues"
   },
   "engines": {
     "node": ">=22.13.0"

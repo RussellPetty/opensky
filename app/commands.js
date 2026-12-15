@@ -26,7 +26,7 @@ function spoken(input) {
     .replace(/[.!?]+$/, "")
     .trim()
     .replace(/\s+/g, " ")
-    .replace(/^(?:hey,? )?open ?sky,? /, "")
+    .replace(/^(?:hey,? )?viato,? /, "")
     .replace(/^(?:can you |could you )/, "")
     .replace(/^please,? /, "")
     .replace(/,? please$/, "");
@@ -144,6 +144,73 @@ const tool = {
     },
   },
 };
+// The Super Agent's model places controls far more reliably in screenshot
+// pixels than on a 0 to 1000 scale, so it is asked for pixels and the app
+// converts. Everything after this point uses the 0 to 1000 scale.
+const pixel = { type: "number", minimum: 0 };
+const pixelTool = {
+  name: tool.name,
+  description: `Perform 1–${maxSteps} ordered actions per call, including waits. Positions and sizes are in pixels of the latest screenshot. Inspect the new screen before the next batch.`,
+  parameters: {
+    ...tool.parameters,
+    properties: {
+      steps: {
+        ...tool.parameters.properties.steps,
+        items: {
+          ...tool.parameters.properties.steps.items,
+          properties: {
+            ...tool.parameters.properties.steps.items.properties,
+            x: pixel,
+            y: pixel,
+            w: pixel,
+            h: pixel,
+          },
+        },
+      },
+    },
+  },
+};
+function fromPixels(steps, size) {
+  if (!Array.isArray(steps)) return steps;
+  const scale = (value, total) =>
+    typeof value === "number"
+      ? Math.max(0, Math.min(1000, (value / total) * 1000))
+      : value;
+  return steps.map((s) =>
+    s && typeof s === "object"
+      ? {
+          ...s,
+          ...(s.x != null ? { x: scale(s.x, size.width) } : {}),
+          ...(s.y != null ? { y: scale(s.y, size.height) } : {}),
+          ...(s.w != null ? { w: scale(s.w, size.width) } : {}),
+          ...(s.h != null ? { h: scale(s.h, size.height) } : {}),
+        }
+      : s,
+  );
+}
+// Width and height of a JPEG data URL, read from its frame header.
+function jpegSize(url) {
+  const prefix = "data:image/jpeg;base64,";
+  if (typeof url !== "string" || !url.startsWith(prefix)) return null;
+  const data = Buffer.from(url.slice(prefix.length), "base64");
+  let i = 2;
+  while (i + 9 < data.length && data[i] === 0xff) {
+    const marker = data[i + 1];
+    const length = data.readUInt16BE(i + 2);
+    // Start-of-frame markers, except the ones that are not frame headers.
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      ![0xc4, 0xc8, 0xcc].includes(marker)
+    ) {
+      const height = data.readUInt16BE(i + 5);
+      const width = data.readUInt16BE(i + 7);
+      return width && height ? { width, height } : null;
+    }
+    i += 2 + length;
+  }
+  return null;
+}
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw Error(`Expected 1–${maxSteps} actions`);
@@ -189,5 +256,8 @@ module.exports = {
   folders,
   validate,
   tool,
+  pixelTool,
+  fromPixels,
+  jpegSize,
   maxSteps,
 };

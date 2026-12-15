@@ -1,14 +1,21 @@
 const { contextBridge, ipcRenderer: ipc } = require("electron");
-contextBridge.exposeInMainWorld("sky", {
+contextBridge.exposeInMainWorld("viato", {
   on: (name, fn) => {
     if (["ui", "mark", "clear"].includes(name))
       ipc.on(name, (_, ...args) => fn(...args));
   },
   send: (name, ...args) => {
     if (
-      ["resize", "stop", "hide", "result", "audio", "command", "warm"].includes(
-        name,
-      )
+      [
+        "resize",
+        "stop",
+        "hide",
+        "result",
+        "audio",
+        "command",
+        "panel",
+        "closePanel",
+      ].includes(name)
     )
       ipc.send(name, ...args);
   },
@@ -17,18 +24,19 @@ contextBridge.exposeInMainWorld("sky", {
       [
         "voice",
         "save",
+        "finish",
         "settings",
+        "view",
+        "signIn",
+        "cancelSignIn",
+        "signOut",
+        "account",
+        "open",
         "checkUpdates",
         "automaticUpdates",
         "pointerMode",
-        "account",
-        "routerModels",
-        "gatewayModels",
-        "localModels",
-        "localGuide",
         "permissions",
         "testScreen",
-        "getKey",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

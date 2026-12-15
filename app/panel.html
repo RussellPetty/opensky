@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; media-src 'self' blob:; style-src 'self' 'unsafe-inline'"
+    />
+    <title>Viato Desktop</title>
+    <link rel="stylesheet" href="theme.css" />
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <div class="window" id="window" data-mode="welcome">
+      <button type="button" class="close" id="close" aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17" /></svg>
+      </button>
+
+      <!-- Onboarding -->
+      <aside class="hero">
+        <span class="brand"
+          ><img src="../assets/wordmark.png" alt="Viato"
+        /></span>
+        <div class="stage">
+          <i class="ring one"></i><i class="ring two"></i>
+          <span class="face big"
+            ><img src="../assets/mascot.png" alt=""
+          /></span>
+        </div>
+        <p class="tagline">Your Super Agent,<br />right on your desktop.</p>
+        <div class="demo" aria-hidden="true">
+          <span class="face"><img src="../assets/mascot.png" alt="" /></span>
+          <span id="typed"></span><i class="caret"></i>
+          <span class="send"
+            ><svg viewBox="0 0 24 24">
+              <path d="M12 19V5m-6 6 6-6 6 6" /></svg
+          ></span>
+        </div>
+      </aside>
+
+      <section class="steps">
+        <ol class="progress" id="dots" aria-label="Setup progress">
+          <li></li>
+          <li></li>
+          <li></li>
+        </ol>
+
+        <div class="step" id="stepSignIn">
+          <p class="eyebrow">Welcome</p>
+          <h1>Meet your Super&nbsp;Agent on your desktop</h1>
+          <p class="lede">
+            Ask out loud or type. It sees your screen, clicks and types for you,
+            and stops the moment you take over.
+          </p>
+          <ul class="features">
+            <li>
+              <span class="chip amber"
+                ><svg viewBox="0 0 24 24">
+                  <rect x="9" y="3" width="6" height="12" rx="3" />
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg
+              ></span>
+              <div>
+                <b>Talk or type, from anywhere</b>
+                <span id="featureShortcut"
+                  >Press Ctrl + Space in any app and ask.</span
+                >
+              </div>
+            </li>
+            <li>
+              <span class="chip green"
+                ><svg viewBox="0 0 24 24">
+                  <path d="M5 4l13 7-5.5 1.8L10.5 19z" /></svg
+              ></span>
+              <div>
+                <b>Works in every app</b>
+                <span>It reads your screen to find the right button.</span>
+              </div>
+            </li>
+            <li>
+              <span class="chip cyan"
+                ><svg viewBox="0 0 24 24">
+                  <circle cx="12" cy="12" r="8" />
+                  <path
+                    d="M12 7.5v9M14.5 9.5H11a1.75 1.75 0 0 0 0 3.5h2a1.75 1.75 0 0 1 0 3.5H9.5"
+                  /></svg
+              ></span>
+              <div>
+                <b>Runs on your Viato tokens</b>
+                <span>Same Super Agent, same balance. No keys to paste.</span>
+              </div>
+            </li>
+          </ul>
+          <div class="actions" id="signInIdle">
+            <button type="button" class="btn primary" id="signIn">
+              Sign in with Viato
+              <svg viewBox="0 0 24 24">
+                <path d="M9 6h9v9M18 6 7 17" />
+              </svg>
+            </button>
+            <p class="note">
+              Opens viato.ai in your browser. Your password never touches this
+              app.
+            </p>
+          </div>
+          <div class="waiting" id="signInWaiting" hidden>
+            <span class="spinner"></span>
+            <div>
+              <b>Finish in your browser</b>
+              <span>Choose Connect on the Viato page that just opened.</span>
+            </div>
+            <button type="button" class="btn ghost small" id="signInAgain">
+              Open again
+            </button>
+            <button type="button" class="btn ghost small" id="signInCancel">
+              Cancel
+            </button>
+          </div>
+        </div>
+
+        <div class="step" id="stepAgent" hidden>
+          <p class="eyebrow">Almost there</p>
+          <h1>Create your Super Agent</h1>
+          <p class="lede">
+            You’re signed in, but this account doesn’t have a Super Agent yet.
+            It takes about a minute to set one up in Viato.
+          </p>
+          <div class="actions row">
+            <button type="button" class="btn primary" id="createAgent">
+              Create my Super Agent
+              <svg viewBox="0 0 24 24">
+                <path d="M9 6h9v9M18 6 7 17" />
+              </svg>
+            </button>
+            <button type="button" class="btn secondary" id="recheckAgent">
+              I’ve created it
+            </button>
+          </div>
+        </div>
+
+        <div class="step" id="stepPermissions" hidden>
+          <p class="eyebrow" id="hello">Signed in</p>
+          <h1 id="permTitle">Let your Super Agent see and click</h1>
+          <p class="lede">
+            Viato Desktop needs a few permissions from your computer. These
+            checks stay on this device.
+          </p>
+          <div id="permSlot"></div>
+          <div class="actions row end">
+            <button type="button" class="btn secondary" id="checkAll">
+              Check all
+            </button>
+            <button type="button" class="btn primary" id="permNext">
+              Continue
+            </button>
+          </div>
+        </div>
+
+        <div class="step" id="stepReady" hidden>
+          <span class="done"
+            ><svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8.5" /></svg
+          ></span>
+          <h1 id="readyTitle">You’re all set</h1>
+          <p class="lede">
+            Press <kbd id="readyShortcut">Ctrl + Space</kbd> anywhere to bring
+            up your Super Agent. Move your mouse or press Esc to take back
+            control at any time.
+          </p>
+          <p class="label">Try saying</p>
+          <div class="tries">
+            <span>“Open my downloads”</span>
+            <span>“Point to the mute button”</span>
+            <span>“Scroll down a bit”</span>
+            <span>“Reply to this email politely”</span>
+          </div>
+          <label class="toggle">
+            <span
+              ><b>Start listening when Viato opens</b
+              ><small>You can change this later in Settings.</small></span
+            >
+            <input type="checkbox" id="autoListenFirst" /><i></i>
+          </label>
+          <div class="actions row">
+            <button type="button" class="btn primary" id="startVoice">
+              <svg viewBox="0 0 24 24">
+                <rect x="9" y="3" width="6" height="12" rx="3" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+              </svg>
+              Start talking
+            </button>
+            <button type="button" class="btn secondary" id="startText">
+              I’ll type instead
+            </button>
+          </div>
+        </div>
+        <p class="error" role="alert" id="welcomeError" hidden></p>
+      </section>
+
+      <!-- Settings -->
+      <nav class="side">
+        <span class="brand"
+          ><img src="../assets/wordmark.png" alt="Viato"
+        /></span>
+        <button type="button" data-page="account">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="8.5" r="3.5" />
+            <path d="M5 19.500c1.3-3.2 4-4.5 7-4.500s5.7 1.3 7 4.5" />
+          </svg>
+          Account
+        </button>
+        <button type="button" data-page="permissions">
+          <svg viewBox="0 0 24 24">
+            <path
+              d="M12 3.500l7 2.800v5.200c0 4.3-2.8 7.6-7 9-4.2-1.4-7-4.7-7-9V6.300z"
+            />
+            <path d="M9 12l2.2 2.200L15 10.3" />
+          </svg>
+          Permissions
+        </button>
+        <button type="button" data-page="preferences">
+          <svg viewBox="0 0 24 24">
+            <path d="M4 7h7m4 0h5M4 17h3m4 0h9" />
+            <circle cx="13" cy="7" r="2.5" />
+            <circle cx="9" cy="17" r="2.5" />
+          </svg>
+          Preferences
+        </button>
+        <button type="button" data-page="about">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8.5" />
+            <path d="M12 11v5M12 8v.1" />
+          </svg>
+          About
+        </button>
+        <small id="sideVersion"></small>
+      </nav>
+
+      <section class="content">
+        <div class="page" id="pageAccount">
+          <h2>Account</h2>
+          <div class="card profile">
+            <span class="face"><img src="../assets/mascot.png" alt="" /></span>
+            <div>
+              <b id="agentName">Super Agent</b>
+              <span id="agentOwner"></span>
+            </div>
+            <span class="pill" id="agentStatus">Connected</span>
+          </div>
+          <div class="card balance">
+            <div>
+              <span class="label">Token balance</span>
+              <b id="balance">—</b>
+              <small
+                >Desktop requests use your Super Agent’s tokens, at the same
+                rate as its messages.</small
+              >
+            </div>
+            <button type="button" class="btn primary small" id="addTokens">
+              Add tokens
+            </button>
+          </div>
+          <p class="hint">
+            Quick commands like “scroll down” and “open downloads” run on this
+            computer and never use tokens.
+          </p>
+          <div class="actions row">
+            <button type="button" class="btn secondary small" id="openAgent">
+              Open my Super Agent
+            </button>
+            <button type="button" class="btn ghost small danger" id="signOut">
+              Sign out
+            </button>
+          </div>
+        </div>
+
+        <div class="page" id="pagePermissions" hidden>
+          <h2>Permissions</h2>
+          <div id="permHome">
+            <div class="perms" id="perms">
+              <div class="perm" data-name="input">
+                <span class="chip green"
+                  ><svg viewBox="0 0 24 24">
+                    <path d="M5 4l13 7-5.5 1.800L10.5 19z" /></svg
+                ></span>
+                <div>
+                  <b id="inputName">Desktop control</b
+                  ><span id="inputDetail"></span>
+                </div>
+                <button type="button" class="btn small" id="inputPerm"></button>
+              </div>
+              <div class="perm" data-name="screen">
+                <span class="chip cyan"
+                  ><svg viewBox="0 0 24 24">
+                    <rect x="3.5" y="5" width="17" height="11.5" rx="2.5" />
+                    <path d="M9 20h6" /></svg
+                ></span>
+                <div>
+                  <b>Screen capture</b
+                  ><span id="screenDetail"
+                    >Read your screen to find controls.</span
+                  >
+                </div>
+                <button
+                  type="button"
+                  class="btn small"
+                  id="screenPerm"
+                ></button>
+              </div>
+              <div class="perm" data-name="mic">
+                <span class="chip amber"
+                  ><svg viewBox="0 0 24 24">
+                    <rect x="9" y="3" width="6" height="12" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg
+                ></span>
+                <div>
+                  <b>Microphone</b
+                  ><span>Hear spoken requests. Optional if you type.</span>
+                </div>
+                <button type="button" class="btn small" id="micPerm"></button>
+              </div>
+            </div>
+          </div>
+          <label class="toggle">
+            <span
+              ><b>Start listening when Viato opens</b
+              ><small
+                >Turns the microphone on at launch. Speech is sent to Viato to
+                be transcribed.</small
+              ></span
+            >
+            <input type="checkbox" id="autoListen" /><i></i>
+          </label>
+          <p class="error" role="alert" id="permError" hidden></p>
+        </div>
+
+        <div class="page" id="pagePreferences" hidden>
+          <h2>Preferences</h2>
+          <div class="field row">
+            <span><b>Show Viato</b><small>From any app</small></span>
+            <kbd id="shortcut"></kbd>
+          </div>
+          <label class="field row" for="language">
+            <span
+              ><b>Language</b
+              ><small>For spoken requests and replies</small></span
+            >
+            <select id="language"></select>
+          </label>
+          <label class="field" for="preferences">
+            <span
+              ><b>Custom instructions</b
+              ><small
+                >Anything your Super Agent should know about how you work</small
+              ></span
+            >
+            <textarea
+              id="preferences"
+              dir="auto"
+              maxlength="3000"
+              rows="3"
+              placeholder="For example: I use Chrome and Outlook. Always ask before sending."
+            ></textarea>
+          </label>
+          <label class="field row" for="pointerMode">
+            <span
+              ><b>Take-over sensitivity</b
+              ><small
+                >How far the pointer moves before the agent pauses</small
+              ></span
+            >
+            <select id="pointerMode">
+              <option value="sensitive">Sensitive · 5 px</option>
+              <option value="standard">Standard · 10 px</option>
+              <option value="controller">Gamepad · 16 px</option>
+            </select>
+          </label>
+          <label class="toggle">
+            <span
+              ><b>Slower mouse movement</b
+              ><small>Easier to follow what the agent is doing</small></span
+            >
+            <input type="checkbox" id="slow" /><i></i>
+          </label>
+          <p class="saved" id="saved" role="status"></p>
+        </div>
+
+        <div class="page" id="pageAbout" hidden>
+          <h2>About</h2>
+          <div class="card about">
+            <span class="face"><img src="../assets/mascot.png" alt="" /></span>
+            <div>
+              <b id="appVersion">Viato Desktop</b>
+              <span id="updateStatus" aria-live="polite"
+                >Updates install only when you say so.</span
+              >
+            </div>
+            <button type="button" class="btn secondary small" id="checkUpdates">
+              Check for updates
+            </button>
+          </div>
+          <label class="toggle" id="updateRow">
+            <span
+              ><b>Check for updates every day</b
+              ><small>Viato asks before downloading or restarting.</small></span
+            >
+            <input type="checkbox" id="automaticUpdates" /><i></i>
+          </label>
+          <div class="tips">
+            <b>Quick commands that skip the agent</b>
+            <p>
+              “open calculator”, “scroll down”, “next tab”, “type Hello”,
+              “screenshot”, “record 3”. These run on this computer and use no
+              tokens.
+            </p>
+            <b>Staying in control</b>
+            <p>
+              Move the mouse, type, or press Esc and the agent pauses. Press Esc
+              twice to hide the bar. Drag the face to move it.
+            </p>
+          </div>
+          <div class="actions row">
+            <button type="button" class="btn ghost small" id="openHelp">
+              Help and support
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <script src="panel.js"></script>
+  </body>
+</html>

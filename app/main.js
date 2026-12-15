@@ -29,24 +29,9 @@ const {
   whisperLanguage,
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
-const Live = require("./realtime");
-const { Gemini } = require("./gemini");
-const LocalVision = require("./local-vision");
-const MiniCPM = require("./minicpm");
-const { Vercel, CustomGateway, gatewayModels } = require("./vercel");
-const { ready, discover } = require("./local-services");
-const { Subscription, Server } = require("./codex");
-const { OpenRouter, catalog } = require("./openrouter");
-const {
-  availableKey,
-  modelSettings,
-  credentials,
-  readKey,
-  saveConfig,
-  codexModels,
-  liveModels,
-  defaults,
-} = require("./providers");
+const { SuperAgent } = require("./super-agent");
+const { Pairing, me, revoke, storeKey, readKey } = require("./account");
+const { page } = require("./origin");
 const { Updates } = require("./updates");
 const { permissions, requestMicrophone } = require("./permissions");
 const { Visibility } = require("./visibility");
@@ -56,54 +41,8 @@ const {
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
-const { language, translate } = require("./i18n");
-let locale = "en";
-const tr = (text) => translate(locale, text);
+const name = "Viato Desktop";
 let visibility;
-const provider = () => config.provider || availableKey(config) || "chatgpt";
-let auth;
-async function account(login) {
-  auth?.close("Sign-in cancelled.");
-  const client = (auth = new Server());
-  try {
-    const list = async () =>
-      codexModels((await client.request("model/list")).data);
-    if (await client.account()) return await list();
-    if (!login) return [];
-    const { authUrl, loginId } = await client.request("account/login/start", {
-      type: "chatgpt",
-    });
-    const url = new URL(authUrl);
-    if (url.origin !== "https://auth.openai.com")
-      throw Error("Unexpected sign-in location.");
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(Error("Sign-in timed out. Try again.")),
-        180000,
-      );
-      client.onError = (message) => {
-        clearTimeout(timer);
-        reject(Error(message));
-      };
-      client.onEvent = ({ method, params }) => {
-        if (method !== "account/login/completed" || params.loginId !== loginId)
-          return;
-        clearTimeout(timer);
-        if (params.success) resolve(true);
-        else reject(Error("Sign-in was cancelled."));
-      };
-      shell.openExternal(authUrl).catch((e) => {
-        clearTimeout(timer);
-        reject(e);
-      });
-    });
-    return await list();
-  } finally {
-    client.close();
-    if (auth === client) auth = null;
-  }
-}
-ipcMain.handle("account", (_, login) => account(login));
 const shortcuts = new LocalCommands();
 const linux = process.platform === "linux";
 const driver = linux ? require("./linux").linux() : require("./native");
@@ -115,6 +54,7 @@ let bar,
   overlay,
   tray,
   live,
+  panel,
   voice = false,
   busy = false,
   epoch = 0,
@@ -129,7 +69,6 @@ const ui = (name, data) =>
   !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
 const primary = () => screen.getPrimaryDisplay();
-const apiKey = () => readKey(provider(), config, safeStorage);
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
 const updates = new Updates({
@@ -140,67 +79,102 @@ const updates = new Updates({
   busy: () => busy || voice,
   beforeRestart: () => stop(),
   progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "Opensky"));
-    ui("updateProgress", text);
+    tray?.setToolTip(text || (voice ? listeningTip() : name));
+    if (panel && !panel.isDestroyed())
+      panel.webContents.send("ui", "updateProgress", text);
   },
 });
 ipcMain.handle("checkUpdates", () => updates.check());
 // Like update checks, pointer tolerance is available without a provider.
 ipcMain.handle("pointerMode", (_, mode) => {
   if (mode !== pointerMode(mode)) throw Error("Unknown pointer tolerance.");
-  const next = { ...config, pointerMode: mode };
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
-  config = next;
+  write({ ...config, pointerMode: mode });
 });
 ipcMain.handle("automaticUpdates", (_, enabled) => {
-  const next = { ...config, automaticUpdates: enabled === true };
+  write({ ...config, automaticUpdates: enabled === true });
+  updates.schedule(config.automaticUpdates);
+});
+const signedIn = () => !!readKey(config, safeStorage);
+function write(next) {
   fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
   config = next;
-  updates.schedule(next.automaticUpdates);
-});
+}
 function settings() {
   return {
     version: app.getVersion(),
     packaged: app.isPackaged,
     automaticUpdates: !!config.automaticUpdates,
-    provider: provider(),
-    locale,
-    fallbackProvider: availableKey(config) || "gemini",
-    defaults,
-    models: modelSettings(config),
-    liveModels,
-    credentials: credentials(config),
-    customBaseUrl: config.customBaseUrl || "",
+    signedIn: signedIn(),
+    profile: signedIn() ? config.profile || null : null,
     language: languageCode(config.language),
     languages: languageCatalog(),
     preferences: config.preferences || "",
     slow: !!config.slow,
     pointerMode: pointerMode(config.pointerMode),
-    speed: config.speed || "",
     shortcut,
     autoListen: !!config.autoListen,
-    localVoice: !!config.localVoice,
-    onboarded: !!config.onboarded,
+    onboarded: !!config.onboarded && signedIn(),
     platform: process.platform,
     hypr: !!driver.hypr,
     permissions: permissionState(),
   };
 }
-ipcMain.handle("gatewayModels", async (_, id) => {
-  const [models, speech] = await Promise.all([
-    id === "vercel" ? gatewayModels().catch(() => []) : [],
-    ready("whisper").then(
-      () => true,
-      () => false,
-    ),
-  ]);
-  return { models, speech };
+// Tell both windows whenever the account or preferences change.
+function publish() {
+  const state = settings();
+  for (const win of [bar, panel])
+    if (win && !win.isDestroyed())
+      win.webContents.send("ui", "settings", state);
+  return state;
+}
+const pairing = new Pairing({ open: (url) => shell.openExternal(url) });
+let profileCheck = 0;
+// Keep the agent name and token balance current without slowing a request.
+async function refreshProfile(force = false) {
+  const key = readKey(config, safeStorage);
+  if (!key) return settings();
+  if (!force && Date.now() - profileCheck < 45000) return settings();
+  profileCheck = Date.now();
+  try {
+    const profile = await me(key);
+    if (!profile) signOutLocally();
+    else if (readKey(config, safeStorage) === key)
+      write({ ...config, profile });
+  } catch {
+    // Offline. Keep showing the last known account.
+  }
+  return publish();
+}
+function signOutLocally() {
+  const next = { ...config, autoListen: false };
+  delete next.secret;
+  delete next.profile;
+  write(next);
+  stop();
+}
+ipcMain.handle("signIn", async () => {
+  const { key, profile } = await pairing.start();
+  write({ ...storeKey(config, key, safeStorage), profile });
+  profileCheck = Date.now();
+  if (panel && !panel.isDestroyed()) {
+    panel.show();
+    panel.focus();
+  }
+  return publish();
 });
-let routerList;
-ipcMain.handle("routerModels", async () => {
-  routerList = await catalog();
-  return routerList;
+ipcMain.handle("cancelSignIn", () => pairing.cancel());
+ipcMain.handle("signOut", async () => {
+  pairing.cancel();
+  const key = readKey(config, safeStorage);
+  signOutLocally();
+  if (key) await revoke(key);
+  const state = publish();
+  bar.hide();
+  openPanel("welcome");
+  return state;
 });
+ipcMain.handle("account", () => refreshProfile(true));
+ipcMain.handle("open", (_, target) => shell.openExternal(page(target)));
 const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
@@ -223,7 +197,7 @@ ipcMain.handle("permissions", async (_, action) => {
     shell.openExternal("ms-settings:privacy-microphone");
   if (action === "help" && linux)
     shell.openExternal(
-      "https://github.com/saadkamal/opensky/blob/main/docs/linux.md",
+      "https://github.com/RussellPetty/opensky/blob/main/docs/linux.md",
     );
   return permissionState();
 });
@@ -239,9 +213,9 @@ ipcMain.handle("testScreen", async () => {
 function position(height) {
   const a = primary().workArea;
   bar.setBounds({
-    x: Math.round(a.x + (a.width - 480) / 2),
+    x: Math.round(a.x + (a.width - 520) / 2),
     y: a.y + 12,
-    width: 480,
+    width: 520,
     height,
   });
 }
@@ -301,19 +275,17 @@ function stop(message = "") {
   live = null;
   voice = busy = false;
   visibility?.restore();
-  tray?.setToolTip("Opensky");
+  tray?.setToolTip(name);
   globalShortcut.unregister("Escape");
   ui("reset");
   status(message);
 }
 function listeningTip() {
-  return liveModels[provider()] || provider() === "minicpm"
-    ? tr("Opensky · Sharing screen and microphone")
-    : tr("Opensky · Listening");
+  return name + " · Listening";
 }
 function finish(message) {
   visibility?.restore();
-  tray?.setToolTip(voice ? listeningTip() : "Opensky");
+  tray?.setToolTip(voice ? listeningTip() : name);
   disarm();
   busy = false;
   status(message);
@@ -481,7 +453,7 @@ async function act(steps, localOnly = false) {
         },
       );
       await clipboard.write([new ClipboardItem({ "image/png": image })]);
-      result = localOnly ? tr("Screenshot copied") : "Screenshot copied";
+      result = localOnly ? "Screenshot copied" : "Screenshot copied";
       continue;
     }
     if (a === "record") {
@@ -489,7 +461,7 @@ async function act(steps, localOnly = false) {
       if (token !== epoch) return;
       const file = path.join(
         app.getPath("videos"),
-        "Opensky-" + Date.now() + ".webm",
+        "Viato-" + Date.now() + ".webm",
       );
       await fs.promises.writeFile(file, Buffer.from(data));
       result = "Saved " + file;
@@ -575,54 +547,24 @@ async function act(steps, localOnly = false) {
   }
   return result;
 }
-function configured() {
-  return Boolean(config.provider || availableKey(config));
-}
 function connect() {
-  if (!configured())
-    throw Error(
-      "Choose a connection in Settings and save before sharing your screen.",
-    );
+  const key = readKey(config, safeStorage);
+  if (!key) {
+    const e = Error("Sign in to Viato to use your Super Agent.");
+    e.action = "signin";
+    throw e;
+  }
   clearTimeout(idleTimer);
   if (live) return live;
-  const mode = provider();
-  const key = apiKey();
-  if (mode === "vercel" && !key)
-    throw Error("Add your Vercel AI Gateway API key in Settings.");
-  if (mode === "openrouter" && !key)
-    throw Error("Add your OpenRouter API key in Settings.");
-  if (mode === "api" && !key)
-    throw Error(
-      "Add an OpenAI API key in Settings for voice and screen requests.",
-    );
-  const Client = {
-    chatgpt: Subscription,
-    api: Live,
-    gemini: Gemini,
-    routerlive: Gemini,
-    ollama: LocalVision,
-    studio: LocalVision,
-    minicpm: MiniCPM,
-    openrouter: OpenRouter,
-    vercel: Vercel,
-    custom: CustomGateway,
-  }[mode];
   let settled;
   function prepare() {
     if (visibility.park()) {
-      tray.setToolTip(voice ? listeningTip() : tr("Opensky · Working"));
+      tray.setToolTip(voice ? listeningTip() : name + " · Working");
       settled = delay(55);
     }
   }
-  return (live = new Client(key, {
+  return (live = new SuperAgent(key, {
     prepare,
-    provider: mode,
-    model: modelSettings(config)[mode],
-    ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    speed: config.speed,
-    selected: (model) => ui("model", model),
-    audioEnabled: !!config.routerAudio,
-    localVoice: mode === "chatgpt" && !!config.localVoice,
     language: languageCode(config.language),
     preferences: [languageInstructions(config.language), config.preferences]
       .filter(Boolean)
@@ -630,17 +572,15 @@ function connect() {
     cancel,
     shortcuts,
     act,
-    done: finish,
-    preview: () => visibility?.restore(),
-    error: (message) => {
+    done: (message) => {
+      finish(message);
+      refreshProfile();
+    },
+    error: (message, action) => {
+      if (action === "signin") signOutLocally();
       stop(message);
-      if (
-        mode === "chatgpt" &&
-        /Sign in with ChatGPT|available ChatGPT vision model|Codex CLI/.test(
-          message,
-        )
-      )
-        ui("reconnect");
+      if (action) ui("action", action);
+      publish();
     },
     status: (text) => {
       busy = true;
@@ -648,10 +588,9 @@ function connect() {
       watchEscape();
       status(text);
     },
-    frame: async (background = false) => {
+    frame: async () => {
       const token = epoch;
-      // Keep the sharing indicator and Stop button visible between commands.
-      if (background !== true) prepare();
+      prepare();
       await settled;
       if (token !== epoch) return "";
       return media("frame");
@@ -659,45 +598,49 @@ function connect() {
     arm,
   }));
 }
+function fail(e) {
+  stop(e.message);
+  if (e.action) ui("action", e.action);
+}
 ipcMain.handle("settings", settings);
-ipcMain.handle("localModels", (_, id) => discover(id));
-ipcMain.handle("localGuide", () =>
-  shell.openExternal(
-    "https://github.com/saadkamal/opensky/blob/main/docs/local.md",
-  ),
-);
-ipcMain.handle("getKey", (_, id) => {
-  if (id === "vercel")
-    return shell.openExternal(
-      "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys&title=AI+Gateway+API+Keys",
-    );
-  if (id === "gemini")
-    return shell.openExternal("https://aistudio.google.com/apikey");
-  if (id === "routerlive" || id === "openrouter")
-    return shell.openExternal("https://openrouter.ai/settings/keys");
-  if (id === "api")
-    return shell.openExternal("https://platform.openai.com/api-keys");
-});
 ipcMain.handle("save", (_, prefs) => {
-  const next = saveConfig(config, prefs, safeStorage);
-  if (prefs.provider === "openrouter") {
-    const entry = routerList?.find((m) => m.id === prefs.model);
-    next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
-    if (!next.routerAudio) next.autoListen = false;
-  }
-  fs.writeFileSync(configPath, JSON.stringify(next), { mode: 0o600 });
-  config = next;
+  write({
+    ...config,
+    language: languageCode(prefs.language ?? config.language),
+    preferences: String(prefs.preferences ?? config.preferences ?? "").slice(
+      0,
+      3000,
+    ),
+    slow: !!prefs.slow,
+    autoListen: !!prefs.autoListen && signedIn(),
+  });
   stop();
-  return settings();
+  return publish();
+});
+// Onboarding is complete once the person is signed in and has seen permissions.
+ipcMain.handle("finish", (_, listen) => {
+  if (!signedIn()) throw Error("Sign in to Viato first.");
+  write({ ...config, onboarded: true });
+  const state = publish();
+  panel?.hide();
+  show();
+  if (listen === true) ui("listen");
+  return state;
+});
+ipcMain.on("panel", (_, view) => openPanel(view === "account" ? view : ""));
+ipcMain.on("closePanel", () => {
+  pairing.cancel();
+  panel?.hide();
+  if (settings().onboarded) show();
 });
 ipcMain.on("resize", (_, h) => {
   if (bar.isDestroyed()) return;
-  const height = Math.max(82, Math.min(670, Math.ceil(h)));
+  const height = Math.max(82, Math.min(420, Math.ceil(h)));
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
   if (bounds.height !== height || bounds.y !== y)
-    bar.setBounds({ ...bounds, y, width: 480, height });
+    bar.setBounds({ ...bounds, y, width: 520, height });
 });
 ipcMain.on("stop", () => stop());
 ipcMain.on("hide", () => {
@@ -709,16 +652,10 @@ ipcMain.on("audio", (_, bytes) => {
 });
 ipcMain.handle("voice", async (_, automatic = false) => {
   const requested = epoch;
-  if (
-    (["studio", "ollama", "vercel", "custom"].includes(provider()) ||
-      (provider() === "chatgpt" && config.localVoice)) &&
-    !whisperLanguage(config.language)
-  )
+  if (!whisperLanguage(config.language))
     throw Error(
-      "Whisper cannot transcribe this language. Use text or change your connection or language.",
+      "Voice isn’t available in this language yet. Type your request instead.",
     );
-  if (provider() === "api" && !apiKey())
-    throw Error("Add an OpenAI API key in Settings first.");
   if (mac)
     await requestMicrophone(
       systemPreferences,
@@ -729,72 +666,21 @@ ipcMain.handle("voice", async (_, automatic = false) => {
   try {
     client = connect();
   } catch (e) {
-    if (provider() === "chatgpt") ui("reconnect");
+    if (e.action) ui("action", e.action);
     throw e;
   }
-  if (requested !== epoch) return;
-  if (client.voiceReady) {
-    watchEscape();
-    ui("busy", true);
-    status(
-      provider() === "chatgpt" && !config.localVoice
-        ? tr("Connecting to ChatGPT…")
-        : liveModels[provider()]
-          ? tr("Connecting to Gemini Live…")
-          : provider() === "openrouter"
-            ? tr("Preparing OpenRouter…")
-            : provider() === "minicpm"
-              ? tr("Loading MiniCPM Live…")
-              : tr("Checking local Whisper…"),
-    );
-    await client.voiceReady();
-  }
-  if (requested !== epoch) return;
   await release();
   if (requested !== epoch) return;
   voice = true;
   ui("busy", false);
   tray.setToolTip(listeningTip());
   watchEscape();
-  status(tr("Listening…"));
-  return { capture: !driver.hypr, rate: client.rate || 24000 };
-});
-// Prepare the local CLI during typing. No microphone, frames or prompt are sent.
-ipcMain.on("warm", () => {
-  if (!configured() || provider() !== "chatgpt" || live || busy || voice)
-    return;
-  try {
-    const candidate = connect();
-    const report = candidate.error;
-    candidate.error = (message) => {
-      if (busy || voice) report(message);
-      else if (live === candidate) {
-        live = null;
-        if (
-          /Sign in with ChatGPT|available ChatGPT vision model|Codex CLI/.test(
-            message,
-          )
-        )
-          ui("reconnect");
-      }
-    };
-    idleTimer = setTimeout(() => {
-      if (live === candidate) {
-        candidate.close();
-        live = null;
-      }
-    }, 90000);
-  } catch (e) {
-    if (/Codex CLI/.test(e.message)) ui("reconnect");
-  }
+  status("Listening…");
+  return { capture: !driver.hypr, rate: client.rate };
 });
 ipcMain.on("command", async (_, input) => {
-  if (!input.trim()) return;
+  if (typeof input !== "string" || !input.trim()) return;
   const step = shortcuts.match(input, config.language);
-  if (!step && !configured()) {
-    ui("setup", input);
-    return;
-  }
   if (live) live.interrupt();
   else cancel();
   watchEscape();
@@ -813,14 +699,14 @@ ipcMain.on("command", async (_, input) => {
       const result = await act([step], true);
       if (token === epoch) {
         shortcuts.completed(step);
-        finish(result || tr("Done"));
+        finish(result || "Done");
       }
     } else {
       const client = connect();
-      await client.ask(input).catch((e) => client.fail(e.message));
+      await client.ask(input).catch((e) => client.fail(e.message, e.action));
     }
   } catch (e) {
-    if (token === epoch) stop(e.message);
+    if (token === epoch) fail(e);
   }
 });
 function windowFor(file, options) {
@@ -840,18 +726,52 @@ function windowFor(file, options) {
     },
     ...options,
   });
-  win.setAlwaysOnTop(true, "floating");
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  if (options.alwaysOnTop !== false) {
+    win.setAlwaysOnTop(true, "floating");
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.loadFile(path.join(__dirname, file + ".html"));
   return win;
 }
+// Onboarding and settings share one window. It is created on first use.
+const panelSize = { width: 920, height: 660 };
+function openPanel(view = "") {
+  stop();
+  if (!panel || panel.isDestroyed()) {
+    const area = primary().workArea;
+    panel = windowFor("panel", {
+      ...panelSize,
+      x: Math.round(area.x + (area.width - panelSize.width) / 2),
+      y: Math.round(area.y + Math.max(0, (area.height - panelSize.height) / 2)),
+      alwaysOnTop: false,
+      skipTaskbar: false,
+      title: name,
+      icon: path.join(__dirname, "../assets/window.png"),
+    });
+    panel.once("ready-to-show", () => {
+      panel.show();
+      panel.focus();
+    });
+    panel.on("closed", () => {
+      pairing.cancel();
+      panel = null;
+    });
+  } else {
+    panel.show();
+    panel.focus();
+  }
+  panelView = view;
+  panel.webContents.send("ui", "view", view);
+  refreshProfile();
+}
+let panelView = "";
+ipcMain.handle("view", () => panelView);
 if (!app.requestSingleInstanceLock() || process.argv.includes("--stop"))
   app.quit();
 else
   app.whenReady().then(() => {
-    locale = language(app.getPreferredSystemLanguages()[0] || app.getLocale());
     configPath = path.join(app.getPath("userData"), "preferences.json");
     if (fs.existsSync(configPath)) {
       try {
@@ -863,7 +783,10 @@ else
     }
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
-        if (req.frame !== bar.webContents.mainFrame) return callback({});
+        const frames = [bar, panel]
+          .filter((win) => win && !win.isDestroyed())
+          .map((win) => win.webContents.mainFrame);
+        if (!frames.includes(req.frame)) return callback({});
         try {
           const sources = await desktopCapturer.getSources({
             types: ["screen"],
@@ -881,17 +804,21 @@ else
     overlay = windowFor("overlay", { focusable: false, ...primary().bounds });
     overlay.setIgnoreMouseEvents(true);
     bar = windowFor("bar", {
-      width: 480,
-      height: 94,
+      width: 520,
+      height: 96,
+      title: name + " Bar",
       ...(mac ? { type: "panel" } : {}),
     });
     visibility = new Visibility(bar);
-    position(94);
+    position(96);
     if (process.platform === "win32")
       setInterval(() => {
         if (!bar.isFocused()) previous = driver.active();
       }, 200).unref();
+    // Until setup is finished, every entry point leads to the welcome window.
+    const open = () => (settings().onboarded ? show() : openPanel("welcome"));
     const toggle = () => {
+      if (!settings().onboarded) return openPanel("welcome");
       if (bar.isFocused()) {
         stop();
         bar.hide();
@@ -901,45 +828,52 @@ else
       ? "Ctrl + Space"
       : globalShortcut.register("Alt+Space", toggle)
         ? "Alt + Space"
-        : tr("Tray only");
+        : "Tray only";
     tray = new Tray(
       nativeImage
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
         .resize({ width: 18, height: 18 }),
     );
-    tray.setToolTip("Opensky");
+    tray.setToolTip(name);
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: tr("Show Opensky"), click: show },
-        { label: tr("Stop"), click: () => stop() },
-        { label: tr("Check for Updates…"), click: () => updates.check() },
+        { label: "Show Viato", click: open },
+        { label: "Stop", click: () => stop() },
         { type: "separator" },
-        { label: tr("Quit Opensky"), click: () => app.quit() },
+        {
+          label: "Settings…",
+          click: () => openPanel(settings().onboarded ? "" : "welcome"),
+        },
+        { label: "Check for Updates…", click: () => updates.check() },
+        { type: "separator" },
+        { label: "Quit Viato Desktop", click: () => app.quit() },
       ]),
     );
-    tray.on("click", show);
+    tray.on("click", open);
     updates.schedule(config.automaticUpdates);
-    app.on("activate", show);
+    app.on("activate", open);
     app.on("second-instance", (_, argv) => {
       if (argv.includes("--stop")) {
         stop();
         bar.hide();
-      } else show();
+      } else open();
     });
     screen.on("display-metrics-changed", () =>
       position(bar.getBounds().height),
     );
-    bar.once("ready-to-show", show);
+    bar.once("ready-to-show", open);
     bar.on("closed", () => {
       disarm();
       clearTimeout(clearMarks);
       live?.close();
-      auth?.close();
+      pairing.cancel();
       app.quit();
     });
+    refreshProfile(true);
   });
+app.on("window-all-closed", () => {});
 app.on("will-quit", () => {
   live?.close();
-  auth?.close();
+  pairing.cancel();
   globalShortcut.unregisterAll();
 });

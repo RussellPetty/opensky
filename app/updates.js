@@ -1,4 +1,5 @@
-const repository = "saadkamal/opensky";
+// Releases are published on the project repository.
+const repository = "RussellPetty/opensky";
 const github = "https://github.com/" + repository + "/releases";
 const catalog =
   "https://api.github.com/repos/" + repository + "/releases?per_page=30";
@@ -43,7 +44,7 @@ function findUpdate(releases, current, platform, arch) {
       ],
     }[platform];
     if (!target) continue;
-    const prefix = "Opensky-" + version + "-";
+    const prefix = "Viato-Desktop-" + version + "-";
     const file = prefix + target[0];
     const manual =
       platform === "linux"
@@ -117,7 +118,7 @@ class Updates {
     const response = await this.request(catalog, {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "Opensky-update-check",
+        "User-Agent": "Viato-Desktop-update-check",
       },
       redirect: "error",
       signal: AbortSignal.timeout(12000),
@@ -133,7 +134,7 @@ class Updates {
   async confirm(message, detail, action) {
     const result = await this.dialog.showMessageBox({
       type: "info",
-      title: "Opensky updates",
+      title: "Viato Desktop updates",
       message,
       detail,
       buttons: action ? [action, "Later"] : ["OK"],
@@ -151,7 +152,7 @@ class Updates {
       if (!update) {
         if (manual)
           await this.confirm(
-            "Opensky is up to date",
+            "Viato Desktop is up to date",
             "You’re running " +
               this.current +
               ". No newer compatible download is available.",
@@ -166,7 +167,7 @@ class Updates {
         )
           return;
         const notice = new this.Notification({
-          title: "Opensky " + update.version + " is available",
+          title: "Viato Desktop " + update.version + " is available",
           body: "Review the update or install it later from the tray.",
         });
         notice.on("click", () => this.check());
@@ -180,7 +181,7 @@ class Updates {
           update.automatic &&
           (this.platform !== "linux" || !!process.env.APPIMAGE);
         const accept = await this.confirm(
-          "Opensky " + update.version + " is available",
+          "Viato Desktop " + update.version + " is available",
           "Current version " +
             this.current +
             ". " +
@@ -204,7 +205,7 @@ class Updates {
         );
       if (
         await this.confirm(
-          "Opensky " + update.version + " is ready",
+          "Viato Desktop " + update.version + " is ready",
           "Restart to install the update. Your preferences will be preserved.",
           "Restart and install",
         )
@@ -262,7 +263,7 @@ class Updates {
     const check = await engine.checkForUpdates();
     if (!check?.isUpdateAvailable) throw Error("Update unavailable");
     verifyManifest(check.updateInfo, update);
-    this.progress("Downloading Opensky " + update.version + "…");
+    this.progress("Downloading Viato Desktop " + update.version + "…");
     await engine.downloadUpdate();
     this.progress("");
   }

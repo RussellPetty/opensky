@@ -2,15 +2,13 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { local, LocalCommands, validate } = require("../app/commands");
 const { chord } = require("../app/linux");
-const LocalVision = require("../app/local-vision");
-const { Vercel } = require("../app/vercel");
-const { endpoint } = require("../app/local-services");
+const { SuperAgent } = require("../app/super-agent");
 
 test("allow only named folders and apps, including polite spoken requests", () => {
   for (const [input, name] of [
-    ["Hey Opensky, can you open Chrome?", "chrome"],
-    ["Hey, Open Sky, can you open Chrome?", "chrome"],
-    ["Opensky, please open my Downloads folder.", "downloads"],
+    ["Hey Viato, can you open Chrome?", "chrome"],
+    ["Hey, Viato, can you open Chrome?", "chrome"],
+    ["Viato, please open my Downloads folder.", "downloads"],
     ["Open the desktop", "desktop"],
     ["Open my documents", "documents"],
     ["Could you open pictures, please?", "pictures"],
@@ -33,7 +31,7 @@ test("allow only named folders and apps, including polite spoken requests", () =
     "open downloads and erase them",
     "double click the second one",
     "open my work folder",
-    "Hey, Open Sky, don't open Chrome",
+    "Hey, Viato, don't open Chrome",
     "scroll down, then go back up",
     "go to the next tab and close it",
     "switch to the previous tab if it is open",
@@ -148,38 +146,34 @@ test("a little more follows only a recent, completed local scroll", () => {
   }
 });
 
-for (const Client of [LocalVision, Vercel])
-  test(
-    Client.name +
-      " routes Whisper shortcuts without requesting a screen or a model",
-    async () => {
-      const lines = ["Scroll down.", "A little more.", "Next tab."];
-      const steps = [];
-      const client = new Client(
-        null,
-        {
-          arm() {},
-          status() {},
-          done() {},
-          cancel() {},
-          error: assert.fail,
-          frame: assert.fail,
-          act: async ([step], localOnly) => {
-            assert.equal(localOnly, true);
-            steps.push(step);
-          },
-        },
-        async (url) => {
-          assert.equal(url, endpoint("whisper") + "/inference");
-          return Response.json({ text: lines.shift() });
-        },
-      );
-      for (let turn = 0; turn < 3; turn++)
-        await client.ask(null, "data:audio/wav;base64,YXVkaW8=");
-      assert.deepEqual(steps, [
-        { action: "scroll", dy: 600 },
-        { action: "scroll", dy: 200 },
-        { action: "press", text: "ctrl+tab" },
-      ]);
+test("spoken shortcuts run on this computer without a screenshot or a model call", async () => {
+  const lines = ["Scroll down.", "A little more.", "Next tab."];
+  const steps = [];
+  const client = new SuperAgent(
+    "key",
+    {
+      origin: "https://viato.test",
+      arm() {},
+      status() {},
+      done() {},
+      cancel() {},
+      error: assert.fail,
+      frame: assert.fail,
+      act: async ([step], localOnly) => {
+        assert.equal(localOnly, true);
+        steps.push(step);
+      },
+    },
+    async (url) => {
+      assert.equal(url, "https://viato.test/api/desktop/transcribe");
+      return Response.json({ text: lines.shift() });
     },
   );
+  for (let turn = 0; turn < 3; turn++)
+    await client.ask(null, "data:audio/wav;base64,YXVkaW8=");
+  assert.deepEqual(steps, [
+    { action: "scroll", dy: 600 },
+    { action: "scroll", dy: 200 },
+    { action: "press", text: "ctrl+tab" },
+  ]);
+});

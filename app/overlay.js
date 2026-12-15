@@ -1,5 +1,5 @@
-sky.on("clear", () => document.body.replaceChildren());
-sky.on("mark", (s) => {
+viato.on("clear", () => document.body.replaceChildren());
+viato.on("mark", (s) => {
   const el = document.createElement("div");
   el.className = s.action;
   Object.assign(el.style, {
@@ -13,7 +13,7 @@ sky.on("mark", (s) => {
     line.setAttribute("width", "100%");
     line.setAttribute("height", "100%");
     line.innerHTML =
-      '<line x2="100%" y2="100%" stroke="#267bff" stroke-width="5"/>';
+      '<line x2="100%" y2="100%" stroke="#07c0d4" stroke-width="5"/>';
     el.append(line);
   }
   document.body.append(el);

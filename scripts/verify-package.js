@@ -34,15 +34,8 @@ module.exports = async ({
   );
   if (buildTool)
     throw Error("Unexpected build dependency in app: " + buildTool);
-  for (const file of [
-    "/app/gateway-url.js",
-    "/app/label-worker.js",
-    "/node_modules/tesseract-wasm/dist/tesseract-core.wasm",
-    "/node_modules/tesseract-wasm/dist/tesseract-core-fallback.wasm",
-    "/node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz",
-  ]) {
-    if (!entries.includes(file))
-      throw Error("Missing local label reader file: " + file);
+  for (const file of ["/app/panel.html", "/app/fonts/outfit-latin.woff2"]) {
+    if (!entries.includes(file)) throw Error("Missing app file: " + file);
   }
   if (electronPlatformName === "linux") return;
   const name = "koffi-" + electronPlatformName + "-" + cpu;
