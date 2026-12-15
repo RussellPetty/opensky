@@ -3,7 +3,7 @@
   "productName": "Viato Desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "Your Viato Super Agent on your desktop by voice or text",
+  "description": "Your Viato Super Agent on your desktop, by voice or text",
   "author": "Viato",
   "main": "app/main.js",
   "scripts": {
@@ -87,9 +87,6 @@
       "LICENSE"
     ],
     "compression": "normal",
-    "toolsets": {
-      "nsis": "1.2.1"
-    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
