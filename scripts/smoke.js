@@ -374,8 +374,27 @@ const opened = [];
           { action: "type", text: "Second line" },
         ],
       },
-      { steps: [{ action: "type", text: "First line\nSecond line" }] },
+      // Trying again a line at a time is shown first as well.
+      { steps: [{ action: "type", text: "First line" }] },
     );
+    await run(bar, 'input.value="Two lines"; $("command").requestSubmit()');
+    await until(
+      bar,
+      asks + ' && $("approveSteps").textContent.includes("First line")',
+    );
+    assert.equal(
+      await run(bar, '$("approveSteps").textContent.includes("Second")'),
+      false,
+    );
+    const refusal = JSON.parse(
+      server.state.requests.findLast((r) => r.path.includes("/chat/")).body,
+    ).messages.findLast((m) => m.role === "tool");
+    assert.match(refusal.content, /came in pieces/);
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
+    server.state.script.push({
+      steps: [{ action: "type", text: "First line\nSecond line" }],
+    });
     await run(bar, 'input.value="Two lines"; $("command").requestSubmit()');
     await until(
       bar,

@@ -659,7 +659,7 @@ test("a question that came with a refused draft is not lost", async () => {
     ],
   });
   const { client } = setup([pieces, answer("I stopped.")], {
-    act: assert.fail,
+    act: async () => require("../app/commands").onePiece,
   });
   await client.ask("write to Alex");
   assert.equal(

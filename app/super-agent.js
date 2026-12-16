@@ -7,7 +7,6 @@ const {
   jpegSize,
   LocalCommands,
   lookAgain,
-  draftInPieces,
   onePiece,
 } = require("./commands");
 const { viatoOrigin } = require("./origin");
@@ -242,11 +241,13 @@ class SuperAgent {
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );
         if (said) open.push(said);
-        // Refused before anything is shown or done, so nothing counts as read.
-        const refused = draftInPieces(steps);
-        const result = refused
-          ? onePiece
-          : await this.act(steps, false, acts ? open.join("\n") : "");
+        const result = await this.act(
+          steps,
+          false,
+          acts ? open.join("\n") : "",
+        );
+        // Refused before anything was shown or done, so nothing counts as read.
+        const refused = result === onePiece;
         if (acts && !refused) read = open.length;
         const unfinished =
           refused ||

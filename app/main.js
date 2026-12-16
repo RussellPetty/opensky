@@ -38,6 +38,8 @@ const {
   lookAgain,
   typedLines,
   breaksLine,
+  draftInPieces,
+  onePiece,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -810,6 +812,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const token = epoch;
   // Only what will run now is shown for approval. The rest waits for a new look.
   const all = validate(steps);
+  // Once a request has line breaks, carried out or not, all of its text is
+  // shown before it is typed. A draft in pieces is refused before anything is.
+  const pieces = !localOnly && draftInPieces(all);
+  if (pieces || all.some(breaksLine)) linesIn = epoch;
+  if (pieces) return onePiece;
   steps = all.slice(0, beforeLooking(all));
   const waiting = steps.length < all.length;
   if (steps.some((s) => s.action === "speed")) {
@@ -844,11 +851,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
-  // Once a request has line breaks, the rest of its text is shown as well.
   const broken =
     planned.some(breaksLine) ||
     (linesIn === epoch && planned.some((s) => s.action === "type"));
-  if (broken) linesIn = epoch;
   // A built-in command is for the window it was given in, also after a question.
   const origin = localOnly
     ? (spoken?.window ?? (broken ? await frontWindow() : undefined))
@@ -861,7 +866,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   )
     restored = await approve(
       {
-        said: String(said || "").slice(-12000),
+        said: String(said || ""),
         warning: broken
           ? "Line breaks are typed as Shift + Enter, and Enter with another key depends on the app. Most apps start a new line. A spreadsheet moves to another cell, a chat may send, and a notebook or terminal may run the line."
           : "",

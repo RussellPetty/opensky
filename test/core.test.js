@@ -155,6 +155,9 @@ test("a draft in pieces is refused, sending and picking are not", () => {
     [type("a"), press("shift+enter"), press("tab"), type("b")],
     [type("a"), press("shift+enter")],
     [type("a"), press("enter"), type("b")],
+    [type("a"), press("primary+enter"), type("b")],
+    [type("a"), type("\nb")],
+    [type("a\n"), { action: "wait" }, type("b")],
   ];
   for (const steps of pieces) assert.equal(draftInPieces(steps), true);
   for (const steps of [
@@ -162,6 +165,7 @@ test("a draft in pieces is refused, sending and picking are not", () => {
     [type("a"), press("enter")],
     [press("enter"), type("a")],
     [press("shift+enter")],
+    [type("a"), press("primary+enter")],
     [type("a"), press("tab"), type("b")],
   ])
     assert.equal(draftInPieces(steps), false);

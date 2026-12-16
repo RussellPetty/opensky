@@ -372,17 +372,18 @@ function beforeLooking(steps, platform = process.platform) {
 const breaksLine = (step) =>
   (step.action === "type" && typedLines(step.text).length > 1) ||
   (step.action === "press" && /\+enter$/i.test(step.text.replace(/\s/g, "")));
-// A draft in pieces: typing together with a line break pressed as a key, or
-// typing on after Enter. The person could not see the whole text before the
-// first part is typed, so the agent has to send it as one text.
+// A draft in pieces: a line break, in a text or pressed as a key, next to other
+// typing, or typing on after any kind of Enter. The person could not see the
+// whole text before the first part is typed, so it has to come as one text.
 function draftInPieces(steps) {
   const types = steps.flatMap((step, i) => (step.action === "type" ? [i] : []));
   if (!types.length) return false;
+  if (types.length > 1 && types.some((i) => breaksLine(steps[i]))) return true;
   return steps.some((step, i) => {
     if (step.action !== "press") return false;
     const keys = step.text.toLowerCase().replace(/\s/g, "");
-    if (keys === "enter") return types[0] < i && types.at(-1) > i;
-    return /\+enter$/.test(keys) && /shift|alt/.test(keys);
+    if (!/(?:^|\+)enter$/.test(keys)) return false;
+    return (types[0] < i && types.at(-1) > i) || /(?:shift|alt)\+/.test(keys);
   });
 }
 const onePiece =
