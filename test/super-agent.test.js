@@ -477,6 +477,48 @@ test("past 30 seconds the rest is not mistaken for a new request", async () => {
   assert.equal(log.heard.length, 2);
 });
 
+test("typing is watched for while more is being said", async () => {
+  let armed = 0;
+  const { loud, quiet, tick } = talk([], { arm: () => armed++ });
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.equal(armed, 1);
+  loud(6);
+  assert.equal(armed, 2); // before the pause that ends it
+});
+
+test("a request whose added part is cut off is refused", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(750);
+  quiet(15);
+  await tick();
+  loud(740);
+  for (let i = 0; i < 6; i++) {
+    loud(3);
+    quiet(1);
+  }
+  await tick();
+  assert.equal(log.heard.length, 1);
+  assert.match(log.events[0][1], /longer than 30 seconds/);
+});
+
+test("after a refusal, speaking still stops a typed request", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(1500);
+  await tick();
+  loud(10);
+  assert.match(log.events[0][1], /longer than 30 seconds/);
+  client.interrupt(); // what sending a typed request does first
+  client.ask("type hello");
+  await tick();
+  assert.equal(log.chats.length, 1);
+  const turn = client.turn;
+  quiet(10);
+  loud(10);
+  assert.ok(turn.signal.aborted);
+});
+
 test("account problems say what to do and point at the page that fixes it", async () => {
   for (const [status, body, pattern, action] of [
     [401, {}, /signed out/i, "signin"],

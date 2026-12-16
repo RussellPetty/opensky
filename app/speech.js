@@ -34,7 +34,6 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
-    this.full = false;
     this.reset();
   }
   // The request is about to do something, or is over. Nothing is added to it.
@@ -48,6 +47,12 @@ class Speech {
     this.quiet = 0;
     this.active = false;
     this.resumed = false;
+    this.full = false;
+  }
+  refuse() {
+    this.reset();
+    this.full = true;
+    this.tooLong?.();
   }
   push(bytes) {
     const data = Buffer.from(bytes);
@@ -57,7 +62,6 @@ class Speech {
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;
       if (this.quiet < 50) return;
-      this.full = false;
       this.reset();
     }
     this.parts.push(data);
@@ -68,21 +72,23 @@ class Speech {
         const prefix = this.parts;
         const said = this.said;
         this.start();
-        if (said && said.length + prefix.length + PAUSE > LONGEST) {
-          this.full = true;
-          this.tooLong?.();
-          return;
-        }
+        if (said && said.length + prefix.length + PAUSE > LONGEST)
+          return this.refuse();
         this.parts = said ? [...said, ...prefix] : prefix;
         this.resumed = !!said;
         this.active = true;
+        // Typing calls off what is kept, just as it does while it is read.
+        if (said) this.watch?.();
       }
     } else {
       this.quiet = loud ? 0 : this.quiet + 1;
       // Hide the bar while waiting for the end of speech. The screenshot itself
       // is still acquired at submission so a resumed sentence gets a fresh view.
       if (this.quiet === PAUSE - 7) this.prepare?.();
-      if (this.quiet >= PAUSE || this.parts.length >= LONGEST) {
+      const full = this.parts.length >= LONGEST;
+      // What was added must be heard to its end: it may take the rest back.
+      if (full && this.resumed && this.quiet < PAUSE) return this.refuse();
+      if (this.quiet >= PAUSE || full) {
         const { parts, resumed } = this;
         this.reset();
         this.said = parts;

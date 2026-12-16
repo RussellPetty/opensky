@@ -69,6 +69,7 @@ class SuperAgent {
       this.prepare,
       this.rate,
     );
+    this.speech.watch = () => this.arm();
     this.speech.tooLong = () =>
       this.paused?.(
         "That was longer than 30 seconds. Say it again in shorter parts.",
