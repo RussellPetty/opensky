@@ -53,6 +53,10 @@ test("only shortcuts that stay in their window may be followed by more input", (
       "primary+p",
       "primary+w",
       "primary+k",
+      "primary+b",
+      "primary+i",
+      "primary+u",
+      "primary+y",
       "primary+f",
       "primary+l",
       "primary+t",
@@ -66,4 +70,18 @@ test("only shortcuts that stay in their window may be followed by more input", (
     assert.equal(staysPut(keys, "win32"), false, keys);
   assert.equal(staysPut("meta+a", "darwin"), true);
   assert.equal(staysPut("meta+tab", "darwin"), false);
+});
+
+test("Enter only counts as starting something after the system's search box or menu", () => {
+  const { callsUp } = require("../app/commands");
+  for (const keys of [
+    "meta",
+    "meta+space",
+    "primary+space",
+    "ctrl+escape",
+    "meta+q",
+  ])
+    assert.equal(callsUp(keys), true, keys);
+  for (const keys of ["primary+s", "primary+f", "ctrl+tab", "primary+shift+v"])
+    assert.equal(callsUp(keys), false, keys);
 });
