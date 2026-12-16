@@ -309,27 +309,118 @@ test("fast mode is sent with the request when the person turned it on", async ()
   assert.equal(calls[0].body.fast, true);
 });
 
-test("speech is uploaded once, when the person has finished, never mid-sentence", () => {
+// Speech made of 20 ms blocks, with the reading of it under the test's control.
+function talk() {
   const { Speech } = require("../app/speech");
-  const uploads = [];
+  const log = { starts: 0, uploads: [], reads: [], words: null };
   const speech = new Speech(
-    () => {},
-    (audio) => uploads.push(audio),
+    () => log.starts++,
+    (audio) => {
+      log.uploads.push(audio);
+      log.stop = new AbortController();
+      log.words = speech.transcript(audio, log.stop.signal);
+      log.words.catch(() => {});
+    },
     () => {},
     16000,
   );
-  speech.useTranscription(async () => assert.fail("no early transcription"));
-  const block = (level) => {
-    const data = Buffer.alloc(640);
-    for (let i = 0; i < data.length; i += 2) data.writeInt16LE(level, i);
-    return data;
+  speech.useTranscription(
+    () => new Promise((resolve) => log.reads.push(resolve)),
+  );
+  const say = (level, count) => {
+    for (let n = 0; n < count; n++) {
+      const data = Buffer.alloc(640);
+      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(level, i);
+      speech.push(data);
+    }
   };
-  for (let i = 0; i < 10; i++) speech.push(block(8000));
-  for (let i = 0; i < 10; i++) speech.push(block(0)); // a pause mid-sentence
-  for (let i = 0; i < 10; i++) speech.push(block(8000));
-  assert.equal(uploads.length, 0);
-  for (let i = 0; i < 20; i++) speech.push(block(0));
-  assert.equal(uploads.length, 1);
+  return {
+    speech,
+    log,
+    loud: (count) => say(8000, count),
+    quiet: (count) => say(0, count),
+    tick: () => new Promise((resolve) => setImmediate(resolve)),
+  };
+}
+
+test("speech is uploaded once, when the person has finished, never mid-sentence", () => {
+  const { log, loud, quiet } = talk();
+  loud(10);
+  quiet(30); // a breath, 0.6 seconds
+  loud(10);
+  assert.equal(log.uploads.length, 0);
+  quiet(40);
+  assert.equal(log.uploads.length, 1);
+  assert.equal(log.starts, 1);
+});
+
+test("more words while speech is being read are added, not a new request", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(10);
+  quiet(40);
+  loud(10); // speaking again before the first words are back
+  log.reads[0]("Open System Settings");
+  await tick();
+  assert.equal(log.reads.length, 1); // waits for the rest of the sentence
+  quiet(40);
+  await tick();
+  log.reads[1]("and turn on Bluetooth.");
+  assert.equal(await log.words, "Open System Settings and turn on Bluetooth.");
+  assert.equal(log.starts, 1);
+  assert.equal(log.uploads.length, 1);
+});
+
+test("noise while speech is being read changes nothing", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(10);
+  quiet(40);
+  loud(6);
+  quiet(40);
+  log.reads[0]("Open System Settings");
+  await tick();
+  log.reads[1]("");
+  assert.equal(await log.words, "Open System Settings");
+  assert.equal(log.starts, 1);
+});
+
+test("endless noise cannot hold a request back for longer than 30 seconds", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(10);
+  quiet(40);
+  loud(5000);
+  log.reads[0]("Open System Settings");
+  await tick();
+  log.reads[1]("");
+  assert.equal(await log.words, "Open System Settings");
+  assert.equal(log.uploads.length, 1);
+});
+
+test("stopping while more is being said ends the request", async () => {
+  const { speech, log, loud, quiet, tick } = talk();
+  loud(10);
+  quiet(40);
+  loud(10);
+  log.reads[0]("Open System Settings");
+  await tick();
+  log.stop.abort();
+  speech.reset();
+  await assert.rejects(log.words);
+  assert.equal(log.reads.length, 1);
+  loud(10);
+  quiet(40);
+  assert.equal(log.uploads.length, 2); // the next request is a fresh one
+});
+
+test("a word interrupts a request under way, a click or a knock does not", () => {
+  const { speech, log, loud, quiet } = talk();
+  speech.working = () => true;
+  loud(6);
+  quiet(20);
+  assert.equal(log.starts, 0);
+  loud(5);
+  quiet(3);
+  loud(5);
+  assert.equal(log.starts, 1);
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {

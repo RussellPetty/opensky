@@ -23,6 +23,7 @@ const actions = {
   signin: "Sign in",
   tokens: "Add tokens",
   agent: "Open Viato",
+  screen: "Check access",
 };
 function apply(settings) {
   prefs = settings;
@@ -89,6 +90,7 @@ $("action").onclick = () => {
   const name = pendingAction;
   status("");
   if (name === "signin") viato.send("panel", "account");
+  else if (name === "screen") viato.send("panel", "permissions");
   else viato.invoke("open", name);
 };
 const reason = (e) =>

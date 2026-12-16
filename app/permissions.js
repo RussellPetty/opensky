@@ -61,6 +61,15 @@ function permissions(
       hypr && !has("grim") ? "Install grim to capture your display." : null,
   };
 }
+// Why there is no picture of the screen, in words that say what to do. macOS
+// ties the permission to one copy of the app: after an update the switch can
+// look on and still belong to the old copy.
+function screenProblem(platform, found) {
+  if (found) return "Couldn’t tell which display is your main one.";
+  if (platform === "darwin")
+    return "Your Mac isn’t letting Viato Desktop see your screen. In System Settings → Privacy & Security → Screen Recording, remove Viato Desktop with the – button, add it again, then quit and reopen it.";
+  return "Couldn’t read your screen. Check your system’s privacy settings and try again.";
+}
 // macOS shows the native prompt once per app identity. After a denial
 // only the user can change the switch in Privacy & Security.
 async function requestMicrophone(system, openSettings) {
@@ -75,4 +84,4 @@ async function requestMicrophone(system, openSettings) {
     "Turn on Viato Desktop in System Settings → Privacy & Security → Microphone. Then quit and reopen it.",
   );
 }
-module.exports = { permissions, requestMicrophone };
+module.exports = { screenProblem, permissions, requestMicrophone };

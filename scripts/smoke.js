@@ -267,6 +267,29 @@ if (process.platform === "linux") {
     await run(bar, 'input.value="normal speed"; $("command").requestSubmit()');
     await until(bar, '$("fast").hidden');
     console.log("Fast mode switched by command");
+    // The system refuses a picture: say what to do, and lead to the page for it.
+    const { desktopCapturer } = require("electron");
+    const { getSources } = desktopCapturer;
+    const before = server.state.requests.length;
+    desktopCapturer.getSources = async () => {
+      throw Error("Failed to get sources.");
+    };
+    await run(bar, 'input.value="What is this?"; $("command").requestSubmit()');
+    await until(bar, '!$("action").hidden');
+    assert.equal(
+      await run(bar, '$("answer").textContent'),
+      require("../app/permissions").screenProblem(process.platform, 0),
+    );
+    assert.equal(await run(bar, '$("action").textContent'), "Check access");
+    assert.equal(
+      server.state.requests
+        .slice(before)
+        .filter((r) => r.path.includes("completions")).length,
+      0,
+    );
+    desktopCapturer.getSources = getSources;
+    await run(bar, '$("dismiss").click()');
+    console.log("A refused screen says what to do");
 
     // Moving the mouse while the agent is only thinking is not taking over.
     // Coming back to the bar is.

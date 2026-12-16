@@ -65,13 +65,14 @@ class SuperAgent {
         this.interrupt();
         this.status("Listening…");
       },
-      (audio, pending) => this.ask(null, audio, pending),
+      (audio) => this.ask(null, audio),
       this.prepare,
       this.rate,
     );
     this.speech.useTranscription((audio, signal) =>
       this.transcribe(audio, signal),
     );
+    this.speech.working = () => !!this.turn && !this.turn.signal.aborted;
   }
   headers(extra) {
     return { [keyHeader]: this.key, ...extra };
@@ -105,9 +106,9 @@ class SuperAgent {
     if (typeof text !== "string") throw Error("Couldn’t hear that. Try again.");
     return text.trim();
   }
-  async ask(text, audio, pending) {
+  async ask(text, audio) {
     this.turn?.abort();
-    const turn = pending?.controller ?? new AbortController();
+    const turn = new AbortController();
     this.turn = turn;
     try {
       if (audio) {
@@ -116,7 +117,7 @@ class SuperAgent {
         const heard = (await this.heard?.()) ?? true;
         if (turn.signal.aborted) return;
         this.status("Listening…");
-        text = await this.speech.transcript(audio, turn.signal, pending);
+        text = await this.speech.transcript(audio, turn.signal);
         if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
         const step = this.shortcuts.match(text, this.language);
@@ -289,6 +290,8 @@ class SuperAgent {
       if (turn.signal.aborted) return;
       if (e.paused && this.paused) this.paused(e.message);
       else this.fail(e.message, e.action);
+    } finally {
+      if (this.turn === turn) this.turn = null;
     }
   }
   interrupt() {

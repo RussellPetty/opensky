@@ -45,7 +45,11 @@ const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
 const { page } = require("./origin");
 const { Updates } = require("./updates");
-const { permissions, requestMicrophone } = require("./permissions");
+const {
+  permissions,
+  requestMicrophone,
+  screenProblem,
+} = require("./permissions");
 const { Visibility } = require("./visibility");
 const {
   pointerMode,
@@ -551,6 +555,8 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
+// Why the screen was refused, when it was. The page only learns that it was.
+let screenTrouble = "";
 // The header of a WebM file: its signature, then the document type by name.
 const isWebm = (data) => {
   const head = Buffer.from(data, 0, Math.min(64, data.byteLength));
@@ -562,7 +568,9 @@ listen("result", BAR, (_, id, value, error) => {
   if (value == null)
     return request.settle(
       null,
-      typeof error === "string" && error ? error : "Screen capture failed.",
+      screenTrouble ||
+        (typeof error === "string" && error ? error : "Screen capture failed."),
+      screenTrouble ? "screen" : undefined,
     );
   // A recording is raw bytes; a screenshot or crop is an image data URL.
   const expected =
@@ -609,12 +617,13 @@ async function media(kind, arg) {
       () => requests.get(id)?.settle(null, "Screen capture timed out."),
       25000,
     );
+    screenTrouble = "";
     requests.set(id, {
       kind,
-      settle: (value, error) => {
+      settle: (value, error, action) => {
         clearTimeout(timer);
         requests.delete(id);
-        if (error) reject(Error(error));
+        if (error) reject(Object.assign(Error(error), { action }));
         else resolve(value);
       },
     });
@@ -1244,7 +1253,9 @@ handle("finish", PANEL, (_, listen) => {
   if (listen === true) ui("listen");
   return state;
 });
-listen("panel", BAR, (_, view) => openPanel(view === "account" ? view : ""));
+listen("panel", BAR, (_, view) =>
+  openPanel(["account", "permissions"].includes(view) ? view : ""),
+);
 listen("closePanel", PANEL, () => {
   cancelSignIn();
   panel?.hide();
@@ -1457,6 +1468,15 @@ else
             panelScreenUntil === until &&
             Date.now() < until);
         if (!allowed()) return callback({});
+        const refuse = (found, cause) => {
+          console.warn(
+            "No picture of the screen.",
+            found,
+            cause?.message || "",
+          );
+          if (allowed()) screenTrouble = screenProblem(process.platform, found);
+          callback({});
+        };
         try {
           const sources = await desktopCapturer.getSources({
             types: ["screen"],
@@ -1466,9 +1486,10 @@ else
             sources.find((s) => s.display_id === String(primary().id)) ||
             (sources.length === 1 ? sources[0] : null);
           // Stop may have come in while the screens were being listed.
-          callback(video && allowed() ? { video } : {});
-        } catch {
-          callback({});
+          if (!video) return refuse(sources.length);
+          callback(allowed() ? { video } : {});
+        } catch (cause) {
+          refuse(0, cause);
         }
       },
     );
