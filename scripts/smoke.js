@@ -156,7 +156,17 @@ const opened = [];
     const look = async (file) => {
       execFileSync("/usr/bin/open", ["-a", "TextEdit", file]);
       await wait(3000);
-      return front();
+      // A busy app may take a few tries, as it would in frontWindow().
+      for (let i = 1; i <= 20; i++) {
+        const seen = front();
+        if (seen) {
+          if (i > 1) console.log("Answered on try", i);
+          return seen;
+        }
+        console.log("No answer, code", require("../app/native").frontError);
+        await wait(500);
+      }
+      return "";
     };
     const first = await look(letters[0]);
     assert.match(first, allowed ? /^\d+:\d+$/ : /^\d+:-$/);

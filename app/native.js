@@ -108,7 +108,10 @@ function quartz() {
       // No value, attribute not supported, or Accessibility not allowed (and
       // then nothing is sent anywhere either).
       if ([-25212, -25205, -25208, -25211].includes(code)) return "-";
-      if (code || !out[0]) return "";
+      if (code || !out[0]) {
+        driver.frontError = code;
+        return "";
+      }
       if (known && same(known, out[0])) release(out[0]);
       else {
         if (known) release(known);
