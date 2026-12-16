@@ -315,18 +315,40 @@ const opened = [];
     console.log("Approval was asked and declined");
 
     // Text with line breaks is always shown first, even without a word of
-    // explanation and with approval off.
+    // explanation and with approval off. The warning has to be in sight, and
+    // all of the text has to have been, before it can be approved.
+    const visible = (id) =>
+      `(()=>{const r=$("${id}").getBoundingClientRect();` +
+      `const at=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);` +
+      `return r.height>0&&r.top>=0&&r.bottom<=innerHeight&&$("${id}").contains(at)})()`;
     server.state.script.push({
-      steps: [{ action: "type", text: "Dear Sam,\nThank you." }],
+      say: Array(12).fill("Here is why I am doing this.").join("\n"),
+      steps: [
+        {
+          action: "type",
+          text: Array(12).fill("A line of the letter.").join("\n"),
+        },
+      ],
     });
     await run(bar, 'input.value="Draft a reply"; $("command").requestSubmit()');
     await until(
       bar,
-      '!$("approve").hidden && $("approveSaid").textContent.includes("line breaks") && $("approveSteps").textContent.includes("Thank you.")',
+      `!$("approve").hidden && ${visible("approveWarning")} && ${visible("approveYes")} && ${visible("approveNo")}`,
     );
+    assert.equal(await run(bar, '$("approveYes").disabled'), true);
+    await run(bar, '$("approveSaid").scrollTop = 1e6');
+    await wait(200);
+    assert.equal(await run(bar, '$("approveYes").disabled'), true);
+    await run(bar, '$("approveSteps").scrollTop = 1e6');
+    await until(bar, '!$("approveYes").disabled');
+    if (process.env.SMOKE_SHOT)
+      fs.writeFileSync(
+        process.env.SMOKE_SHOT,
+        (await bar.webContents.capturePage()).toPNG(),
+      );
     await run(bar, '$("approveNo").click()');
     await until(bar, '$("approve").hidden');
-    console.log("Text with line breaks was shown first");
+    console.log("Text with line breaks was shown first, all of it");
 
     // Saying yes runs the step and the request carries on.
     server.state.script.push(

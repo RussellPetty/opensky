@@ -91,7 +91,11 @@ class LocalCommands {
       /^(?:a little more|a bit more|scroll a little more)$/.test(spoken(input))
     )
       return { action: "scroll", dy: previous.direction * 200 };
-    return local(input, language);
+    const step = local(input, language);
+    // Text with line breaks has to be shown first, which is the agent's way.
+    if (step?.action === "type" && typedLines(step.text).length > 1)
+      return null;
+    return step;
   }
   completed(step) {
     if (step.action === "scroll" && step.dy)
@@ -358,8 +362,7 @@ function beforeLooking(steps, platform = process.platform) {
       typedLines(step.text).length === 1;
     const edits =
       writes || (action === "press" && staysPut(step.text, platform));
-    if (after === "start" || (after === "click" && !edits && action !== "type"))
-      return index;
+    if (after === "start" || (after === "click" && !edits)) return index;
     if (click) after = "click";
     else if (["open", "press", "type"].includes(action) && !edits)
       after = "start";

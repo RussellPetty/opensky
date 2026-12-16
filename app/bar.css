@@ -233,11 +233,24 @@ main {
 }
 #approveSaid,
 #approveSteps {
-  max-height: 150px;
+  max-height: 120px;
   overflow-y: auto;
   user-select: text;
 }
 #approveSteps li {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* Outside the scrolling parts, right above the buttons: never out of sight. */
+#approveWarning {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: light-dark(rgba(253, 193, 33, 0.22), rgba(253, 193, 33, 0.18));
+  font-size: 13px;
+  line-height: 1.4;
+}
+#approveYes:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

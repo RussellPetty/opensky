@@ -656,7 +656,7 @@ async function openProgram(name) {
 const changes = (s) => !["label", "box", "line", "wait"].includes(s.action);
 const describe = (s) =>
   s.action === "type"
-    ? "type “" + s.text + "”"
+    ? "type “" + typedLines(s.text).join("\n") + "”"
     : ["press", "open"].includes(s.action)
       ? s.action + " " + s.text
       : s.action === "scroll"
@@ -752,7 +752,12 @@ async function approve(plan, token) {
       resolve,
       timer: setTimeout(() => settleApproval(id, false), 120000),
     };
-    ui("approve", { id, said: plan.said, steps: plan.steps });
+    ui("approve", {
+      id,
+      said: plan.said,
+      steps: plan.steps,
+      warning: plan.warning || "",
+    });
   });
   if (!overlay.isDestroyed()) {
     overlay.hide();
@@ -834,9 +839,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
-  const broken =
-    !localOnly &&
-    planned.some((s) => s.action === "type" && typedLines(s.text).length > 1);
+  const broken = planned.some(
+    (s) => s.action === "type" && typedLines(s.text).length > 1,
+  );
   if (
     unsure ||
     broken ||
@@ -844,13 +849,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   )
     restored = await approve(
       {
-        said: [
-          String(said || "").slice(-12000),
-          broken &&
-            "This text has line breaks, typed as Shift + Enter. Most apps start a new line. A spreadsheet moves to another cell, and a notebook or terminal may run the line.",
-        ]
-          .filter(Boolean)
-          .join("\n\n"),
+        said: String(said || "").slice(-12000),
+        warning: broken
+          ? "This text has line breaks, typed as Shift + Enter. Most apps start a new line. A spreadsheet moves to another cell, and a notebook or terminal may run the line."
+          : "",
         steps: planned.map(describe),
         marks: planned
           .map((step, i) => ({ step, number: String(i + 1) }))
@@ -1220,7 +1222,7 @@ listen("closePanel", PANEL, () => {
 });
 listen("resize", BAR, (_, h) => {
   if (bar.isDestroyed() || typeof h !== "number" || !Number.isFinite(h)) return;
-  const height = Math.max(82, Math.min(420, Math.ceil(h)));
+  const height = Math.max(82, Math.min(560, Math.ceil(h)));
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));

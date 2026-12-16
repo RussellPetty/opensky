@@ -111,6 +111,21 @@ function dropDisplay() {
   frameCanvas.width = 0;
   opening = null;
 }
+// Saying yes means having seen all of it: what does not fit has to be scrolled
+// to its end first.
+const readParts = [$("approveSaid"), $("approveSteps")];
+function markRead() {
+  for (const part of readParts)
+    if (part.scrollTop + part.clientHeight >= part.scrollHeight - 2)
+      part.dataset.read = "yes";
+  const all = readParts.every((part) => part.dataset.read);
+  $("approveYes").disabled = !all;
+  $("approveYes").textContent = all ? "Go ahead" : "Scroll to read it all";
+}
+for (const part of readParts) {
+  part.tabIndex = 0;
+  part.addEventListener("scroll", markRead);
+}
 function approval(plan) {
   $("approve").hidden = !plan;
   approvalId = plan?.id || 0;
@@ -123,6 +138,13 @@ function approval(plan) {
       return item;
     }),
   );
+  $("approveWarning").hidden = !plan.warning;
+  $("approveWarning").textContent = plan.warning || "";
+  for (const part of readParts) {
+    part.scrollTop = 0;
+    part.dataset.read = "";
+  }
+  markRead();
   // The safe answer has the focus, so a stray Enter never says yes.
   $("approveNo").focus();
 }
