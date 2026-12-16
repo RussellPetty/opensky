@@ -48,33 +48,41 @@ function failure(status, body) {
   return Error("Your Super Agent couldn’t answer. Try again.");
 }
 
-// Whether the agent is asking rather than telling: a question mark that ends a
-// sentence, whatever closes after it. One inside a web address goes on, and one
-// in quotes of its own comes right after the opening quote.
-const closing = "[\\s)\\]}\"'”’»*_`~.!]*";
-const asking = new RegExp("[^\\s\"'“‘«`(\\[][?؟]" + closing + "(?:\\s|$)");
-const greek = new RegExp("[;\u037e]" + closing + "(?:\\s|$)");
+// Whether the agent is asking rather than telling. What it quotes, such as the
+// name of a button, is not its own question, nor is a question mark in the
+// middle of a web address or a sentence.
 function asksSomething(said) {
-  const words = said.replace(/\]\([^)\s]*\)/g, "").replace(/[*_`~[\]]/g, "");
+  const words = said
+    .replace(/“[^”]*”|"[^"\n]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "x")
+    .replace(/\]\([^)\s]*\)/g, "")
+    .replace(/[*_]+[?？][*_]+/g, "x")
+    .replace(/[*_~[\]]/g, "");
+  const ends = "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!\\p{Ll}))";
   return (
-    asking.test(said) ||
-    /[^"“”'‘’«»「『`][？՞፧]/.test(said) ||
+    new RegExp("[?؟]" + ends, "u").test(words) ||
+    /[？՞፧]/.test(words) ||
     // Greek asks with what looks like a semicolon, and has another for that.
-    (/\p{Script=Greek}/u.test(said) && greek.test(said)) ||
-    /\bplease\s+confirm\b/i.test(words)
+    (/\p{Script=Greek}/u.test(words) &&
+      new RegExp("[;\u037e]" + ends, "u").test(words)) ||
+    /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bdo you want\b|\bwould you like\b/i.test(
+      words,
+    )
   );
 }
-// What was said along the way and at the end, without saying a line twice.
-function together(pieces) {
-  const lines = pieces.map((piece) => piece.split("\n"));
-  return lines
-    .map((own, i) => {
-      const later = new Set(lines.slice(i + 1).flat());
-      return own.filter((line) => !line.trim() || !later.has(line)).join("\n");
-    })
-    .filter((piece) => piece.trim())
+// What was said along the way and at the end. Something said again word for
+// word, on its own or at the start of more, is said once.
+const together = (pieces) =>
+  pieces
+    .filter((piece, i) =>
+      pieces
+        .slice(i + 1)
+        .every(
+          (later) =>
+            later !== piece &&
+            !(later.startsWith(piece) && /\s/.test(later[piece.length])),
+        ),
+    )
     .join("\n");
-}
 // Too much to send again in full: how it began and how it ended.
 const shorter = (text) =>
   text.length <= 4000

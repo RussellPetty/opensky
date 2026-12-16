@@ -642,6 +642,28 @@ test("what was read in an approval is still remembered", async () => {
   );
 });
 
+test("only what is said again word for word is left out", async () => {
+  const said = async (content) => {
+    const body = await act([{ action: "scroll", dy: 50 }]).json();
+    body.choices[0].message.content = content;
+    return Response.json(body);
+  };
+  const jo = "Jo:\n- Tuesday at 2\n- Wednesday at 3";
+  const { client, events } = setup([
+    await said(jo),
+    await said("The fee is $45."),
+    await said("Sam:\n- Tuesday at 2\n- Friday at 1"),
+    answer("The fee is $45. Shall I book the common slot?"),
+  ]);
+  await client.ask("find a time");
+  assert.equal(
+    events.at(-1)[1],
+    jo +
+      "\nSam:\n- Tuesday at 2\n- Friday at 1" +
+      "\nThe fee is $45. Shall I book the common slot?",
+  );
+});
+
 test("a question mark in an address or in quotes is not a question", async () => {
   for (const said of [
     "I’ll open https://example.org/search?q=notes now.",
@@ -650,6 +672,8 @@ test("a question mark in an address or in quotes is not a question", async () =>
     "I’ll open example.org/search?q=notes now.",
     "I’ll append `?q=notes` to the URL.",
     "I’ll type notes; then press Enter.",
+    "I’ll click the **?** icon to open Help.",
+    "I’ll click “Forgot password?” to start the reset.",
   ]) {
     const reply = act([{ action: "press", text: "enter" }]);
     const body = await reply.json();
@@ -679,6 +703,12 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Να πατήσω «Αποστολή»;",
     "发送吗？我等你。",
     "Shall I click “Send”?",
+    'Should I click "Send"?',
+    "Should I press `Delete`?",
+    "Voulez-vous que je publie le brouillon ?",
+    "是否要点击“发送”？",
+    "Should I send “How are you?”",
+    "Ready to send it to Jo. OK?\nIt goes out at once.",
   ]) {
     const reply = Response.json({
       choices: [

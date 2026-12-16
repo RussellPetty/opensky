@@ -842,7 +842,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     held = epoch;
     return onePiece;
   }
-  steps = config.confirm ? all.slice(0, beforeLooking(all)) : all;
+  // A recording is followed by another look, so nothing after it is asked about.
+  const recording = all.findIndex((s) => s.action === "record") + 1;
+  steps = config.confirm
+    ? all.slice(0, Math.min(beforeLooking(all), recording || all.length))
+    : all;
   const waiting = steps.length < all.length;
   if (!localOnly && all.slice(steps.length).some(breaksLine)) held = epoch;
   if (steps.some((s) => s.action === "speed")) {
@@ -955,6 +959,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       await check();
     }
   };
+  const during = async (work) => {
+    let over = false;
+    const end = () => (over = true);
+    work.then(end, end);
+    while (!over) {
+      await Promise.race([work.catch(() => {}), delay(40)]);
+      if (!over) await check();
+    }
+    return work;
+  };
   if (token !== epoch) throw Error("Cancelled");
   // Only opening apps needs no particular window to be in front.
   if (planned.some((s) => s.action !== "open") && (await moved()))
@@ -1023,9 +1037,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       mark(s);
       continue;
     }
-    if (!["wait", "type"].includes(a)) live?.begun();
     if (a === "copy_region") {
-      const data = await media("crop", s);
+      const data = await during(media("crop", s));
       await check();
       const prefix = "data:image/png;base64,";
       if (!data.startsWith(prefix)) throw Error("Expected a PNG screenshot");
@@ -1035,6 +1048,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
           type: "image/png",
         },
       );
+      live?.begun();
       await clipboard.write([new ClipboardItem({ "image/png": image })]);
       result = localOnly ? "Screenshot copied" : "Screenshot copied";
       continue;
@@ -1042,6 +1056,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     if (a === "record") {
       if (!localOnly) await check();
       if (token !== epoch) throw Error("Cancelled");
+      live?.begun();
       const data = await media("record", s.seconds);
       if (token !== epoch) return;
       const file = path.join(
@@ -1057,6 +1072,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "open") {
       if (!localOnly) await check();
+      live?.begun();
       await openProgram(s.text);
       if (!localOnly) await rest(220);
       continue;
@@ -1126,13 +1142,17 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (a.includes("click")) {
+      live?.begun();
       await driver.click(
         last,
         a === "right_click" ? "right" : "left",
         a === "double_click" ? 2 : 1,
       );
     }
-    if (a === "scroll") await driver.scroll(s.dy);
+    if (a === "scroll") {
+      live?.begun();
+      await driver.scroll(s.dy);
+    }
     if (a === "press") {
       // Otherwise our global stop shortcut intercepts Escape before it
       // reaches the active app (e.g. leaving a text box in Excalidraw).
@@ -1141,6 +1161,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
+        live?.begun();
         await driver.press(s.text);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
@@ -1235,14 +1256,15 @@ function connect() {
       let front = await inFront();
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
+        // The newest picture of a running capture can be from just before.
+        await delay(100);
         const picture = await media("frame");
         const after = await inFront();
         if (token !== epoch) return "";
         seenWindow = after === front ? after : "changed";
         if (after === front || attempt === 2) return picture;
         front = after;
-        // The next picture has to be a new one.
-        await delay(250);
+        await delay(150);
       }
     },
     arm,
