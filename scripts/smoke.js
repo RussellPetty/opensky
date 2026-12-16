@@ -314,6 +314,20 @@ const opened = [];
     );
     console.log("Approval was asked and declined");
 
+    // Text with line breaks is always shown first, even without a word of
+    // explanation and with approval off.
+    server.state.script.push({
+      steps: [{ action: "type", text: "Dear Sam,\nThank you." }],
+    });
+    await run(bar, 'input.value="Draft a reply"; $("command").requestSubmit()');
+    await until(
+      bar,
+      '!$("approve").hidden && $("approveSaid").textContent.includes("line breaks") && $("approveSteps").textContent.includes("Thank you.")',
+    );
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
+    console.log("Text with line breaks was shown first");
+
     // Saying yes runs the step and the request carries on.
     server.state.script.push(
       {

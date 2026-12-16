@@ -333,7 +333,7 @@ function validate(steps) {
 // in. Every other key or shortcut may pick something, send something or call
 // something up, and that can take a moment to show.
 const editing =
-  /^(?:(?:shift\+)?(?:tab|left|right|up|down|home|end|pageup|pagedown|backspace|delete)|MAIN\+(?:[acvxz]|shift\+z)|shift\+MAIN\+z)$/;
+  /^(?:(?:shift\+)?(?:tab|left|right|up|down|home|end|pageup|pagedown|backspace)|MAIN\+(?:[acvxz]|shift\+z)|shift\+MAIN\+z)$/;
 function staysPut(value, platform = process.platform) {
   const main = platform === "darwin" ? "(?:primary|meta)" : "(?:primary|ctrl)";
   return RegExp(editing.source.replaceAll("MAIN", main)).test(
@@ -351,20 +351,27 @@ function beforeLooking(steps, platform = process.platform) {
     const { action } = step;
     if (["label", "box", "line", "wait"].includes(action)) continue;
     const click = action.includes("click");
+    // Line breaks are keys too, and a single character may be a shortcut.
+    const writes =
+      action === "type" &&
+      [...step.text].length > 1 &&
+      typedLines(step.text).length === 1;
     const edits =
-      action === "type" ||
-      (action === "press" && staysPut(step.text, platform));
-    if (after === "start" || (after === "click" && !edits)) return index;
+      writes || (action === "press" && staysPut(step.text, platform));
+    if (after === "start" || (after === "click" && !edits && action !== "type"))
+      return index;
     if (click) after = "click";
-    else if (action === "open" || (action === "press" && !edits))
+    else if (["open", "press", "type"].includes(action) && !edits)
       after = "start";
   }
   return steps.length;
 }
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
-// Typed text as lines. A line break sent as a plain Enter would send a message
-// in many apps, and a tab would move on to the next control.
+// Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
+// message in many apps. No key makes a new line everywhere, so the person is
+// always asked before text with line breaks is typed. A tab would move on to
+// the next control, so it becomes spaces.
 const typedLines = (text) =>
   text
     .replace(/\t/g, "    ")

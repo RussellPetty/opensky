@@ -626,6 +626,8 @@ test("a yes covers what ran; the rest of the same request is asked about again",
   assert.deepEqual(seen, [
     "I will send this to Alex.",
     "I will send this to Alex.",
-    "",
+    "I will send this to Alex.",
   ]);
+  // Already read in the question, so not said again with the answer.
+  assert.equal(client.history.at(-1).content, "Sent.");
 });

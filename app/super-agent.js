@@ -136,6 +136,10 @@ class SuperAgent {
       // a highlight. It may be a question, so it is put to the person with the
       // next thing that does.
       let open = [];
+      // Once part of something explained is held back, the rest of the request
+      // is asked about too. `shown` is what the person has already read.
+      let partly = false;
+      const shown = new Set();
       for (let i = 0; i < 20; i++) {
         this.arm();
         this.status("Looking…");
@@ -197,9 +201,10 @@ class SuperAgent {
         if (!message.tool_calls?.length) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           // Anything said along the way that has not been shown yet.
-          const full = [...open.filter((words) => words !== said), said].join(
-            "\n",
-          );
+          const full = [
+            ...open.filter((words) => words !== said && !shown.has(words)),
+            said,
+          ].join("\n");
           this.history = [
             ...this.history,
             { role: "user", content: text },
@@ -240,11 +245,12 @@ class SuperAgent {
           false,
           acts ? open.join("\n") : "",
         );
-        // Until everything asked about has run, each part is asked about again.
+        if (acts) for (const words of open) shown.add(words);
         const unfinished =
           String(result).includes(lookAgain) ||
           /^(?:Not done|Stopped partway):/.test(result);
-        if (acts && !unfinished) open = [];
+        if (acts && unfinished && open.length) partly = true;
+        if (acts && !partly) open = [];
         if (turn.signal.aborted) return;
         // Keep the conversation small: only the newest screenshot is sent.
         content.pop();

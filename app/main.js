@@ -834,10 +834,23 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
-  if (unsure || (!localOnly && (config.confirm || said) && planned.length))
+  const broken =
+    !localOnly &&
+    planned.some((s) => s.action === "type" && typedLines(s.text).length > 1);
+  if (
+    unsure ||
+    broken ||
+    (!localOnly && (config.confirm || said) && planned.length)
+  )
     restored = await approve(
       {
-        said: String(said || "").slice(-12000),
+        said: [
+          String(said || "").slice(-12000),
+          broken &&
+            "This text has line breaks, typed as Shift + Enter. Most apps start a new line. A spreadsheet moves to another cell, and a notebook or terminal may run the line.",
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
         steps: planned.map(describe),
         marks: planned
           .map((step, i) => ({ step, number: String(i + 1) }))

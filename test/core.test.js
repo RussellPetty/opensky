@@ -105,6 +105,11 @@ test("one decisive action, then the agent looks again", () => {
   assert.equal(runs(open, wait, type), 2);
   assert.equal(runs(press("primary+a"), press("primary+c")), 2);
   assert.equal(runs(open), 1);
+  // Line breaks and single characters are keys an app may act on.
+  const lines = { action: "type", text: "a b\nc" };
+  assert.equal(runs(click, lines, type), 2);
+  assert.equal(runs({ action: "type", text: "R" }, copy), 1);
+  assert.equal(runs(click, press("shift+delete")), 1);
 });
 test("line breaks are typed as lines, never as a key that sends", () => {
   const { typedLines } = require("../app/commands");
