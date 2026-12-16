@@ -56,10 +56,10 @@ function asksSomething(said) {
     .replace(/“[^”]*”|"[^"]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "X")
     .replace(/(?<!\p{L})‘[^‘]*?’(?!\p{L})/gu, "X")
     .replace(/(?<![\p{L}\d])'(?:[^']|(?<=\p{L})'(?=\p{L}))*'(?!\p{L})/gu, "X")
-    // A control named in bold: click **Forgot password?**
+    // A control named in bold: I’ll click **Forgot password?**
     .replace(
-      /\b(click|press|open|tap|choose|select|hit)((?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
-      "$1$2X",
+      /\b(I(?:['’]ll| will|['’]m)\b[^.!?\n]*?\b(?:click|press|open|tap|choos|select|hit)\w*(?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
+      "$1X",
     )
     .replace(/\]\([^)\s]*\)/g, "")
     .replace(/[*_]+[?？][*_]+/g, "X")
@@ -74,7 +74,7 @@ function asksSomething(said) {
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
     // However it ends: what begins like this asks for a yes.
-    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i|ready to)\b/i.test(
+    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i)\b/i.test(
       words,
     ) ||
     /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
@@ -91,7 +91,7 @@ const together = (pieces) =>
         const at = later.indexOf(piece);
         return (
           at >= 0 &&
-          /^$|\s/.test(later.charAt(at - 1)) &&
+          /(?:^|[.!?\n])\s*$/.test(later.slice(0, at)) &&
           /^$|\s/.test(later.charAt(at + piece.length))
         );
       };

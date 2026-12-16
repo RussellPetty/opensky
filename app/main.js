@@ -827,6 +827,9 @@ let linesIn = -1;
 // The request where a text with line breaks was refused or put off. What comes
 // after may be only part of it, and there is no telling when it is complete.
 let held = -1;
+// Until when the screen may still be changing after a click or shortcut. Neither
+// the next step nor the next picture comes before that.
+let calmAt = 0;
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time. The work is simply done, the whole batch at once. Only
 // someone who turned on "Ask before it acts" is shown each part of it first.
@@ -1028,11 +1031,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // A batch is for one window from start to finish. When a click or shortcut
   // leads to another one, the checks above stop and the agent looks again.
-  let ready = 0;
   for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
-    if (a !== "wait" && ready > Date.now()) await rest(ready - Date.now());
+    if (!localOnly && a !== "wait" && calmAt > Date.now())
+      await rest(calmAt - Date.now());
     const pointerInput = a.includes("click") || a === "scroll";
     if (
       (pointerInput ||
@@ -1054,6 +1057,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     if (a === "copy_region") {
       const data = await during(media("crop", s));
       await check();
+      if (await moved()) return switched(stoppedEarly);
       const prefix = "data:image/png;base64,";
       if (!data.startsWith(prefix)) throw Error("Expected a PNG screenshot");
       const image = new Blob(
@@ -1234,9 +1238,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     // takes a moment, and nothing may go to the one before it meanwhile.
     if (
       a.includes("click") ||
-      (a === "press" && !staysPut(s.text, process.platform))
+      (a === "press" && !staysPut(s.text, process.platform)) ||
+      // One character on its own is often a shortcut too.
+      (a === "type" && [...s.text].length === 1)
     )
-      ready = Date.now() + 600;
+      calmAt = Date.now() + 600;
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
@@ -1299,6 +1305,8 @@ function connect() {
       const token = epoch;
       prepare();
       await settled;
+      while (token === epoch && calmAt > Date.now())
+        await delay(Math.min(40, Math.max(1, calmAt - Date.now())));
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
       // Questions still work without it; acting needs an answer (see act).
