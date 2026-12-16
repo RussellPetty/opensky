@@ -28,7 +28,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## Built-in commands
 
-Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. Anything added after a pause goes to the agent.
+Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. Anything added after a pause, or said right after a noise, goes to the agent.
 
 | Command                                               | What happens                              |
 | ----------------------------------------------------- | ----------------------------------------- |

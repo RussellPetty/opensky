@@ -470,8 +470,9 @@ function typedSince() {
   looked = Date.now();
   // The Enter that sent the request does not count while it is still down.
   const sending = submitted;
-  const now = typing();
+  // This goes first: on Windows any look at a key forgets that it was pressed.
   const typed = !!driver.typed?.(since);
+  const now = typing();
   return now || (!sending && typed);
 }
 function watchEscape() {
@@ -832,6 +833,8 @@ let held = -1;
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time.
 async function act(steps, localOnly = false, said = "", spoken = null) {
+  // What was typed since the last look counts, before the watch ends.
+  if (monitor && typedSince()) throw takeover("Paused · You started typing");
   disarm();
   if (!localOnly) shortcuts.reset();
   // Back in the bar since the last look: this is no longer wanted.
