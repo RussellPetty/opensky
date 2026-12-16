@@ -633,6 +633,8 @@ if (process.platform === "linux") {
     assert.equal(bar.isVisible(), false);
     server.state.status = 200;
     server.state.agent = "Ada";
+    // A check that the window started by itself may still be under way.
+    await until(panel, '!$("recheckAgent").disabled');
     await run(panel, '$("recheckAgent").click()');
     await until(panel, '$("window").dataset.mode==="settings"');
     await run(panel, 'viato.send("closePanel")');

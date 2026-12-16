@@ -755,6 +755,23 @@ test("only what is said again word for word is left out", async () => {
   );
 });
 
+test("a task that was called off is remembered for what comes next", async () => {
+  let release;
+  const { client, calls } = setup([
+    () => new Promise((resolve) => (release = resolve)),
+    answer("Opened the other one."),
+  ]);
+  const first = client.ask("open the first invoice");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  client.interrupt();
+  release(answer("too late"));
+  await first;
+  await client.ask("no, the other one");
+  const sent = calls[1].body.messages;
+  assert.equal(sent[0].content, "open the first invoice");
+  assert.match(sent[1].content, /stopped this before it was finished/);
+});
+
 test("a question mark in an address or in quotes is not a question", async () => {
   for (const said of [
     "I’ll open https://example.org/search?q=notes now.",
