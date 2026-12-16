@@ -91,11 +91,7 @@ class LocalCommands {
       /^(?:a little more|a bit more|scroll a little more)$/.test(spoken(input))
     )
       return { action: "scroll", dy: previous.direction * 200 };
-    const step = local(input, language);
-    // Text with line breaks has to be shown first, which is the agent's way.
-    if (step?.action === "type" && typedLines(step.text).length > 1)
-      return null;
-    return step;
+    return local(input, language);
   }
   completed(step) {
     if (step.action === "scroll" && step.dy)
@@ -358,8 +354,8 @@ function beforeLooking(steps, platform = process.platform) {
     // Line breaks are keys too, and a single character may be a shortcut.
     const writes =
       action === "type" &&
-      [...step.text].length > 1 &&
-      typedLines(step.text).length === 1;
+      typedLines(step.text).length === 1 &&
+      [...typedLines(step.text)[0]].length > 1;
     const edits =
       writes || (action === "press" && staysPut(step.text, platform));
     if (after === "start" || (after === "click" && !edits)) return index;
@@ -369,6 +365,11 @@ function beforeLooking(steps, platform = process.platform) {
   }
   return steps.length;
 }
+// Whether a step types line breaks or presses Enter with another key. Both do
+// different things in different apps, so the person is asked first.
+const breaksLine = (step) =>
+  (step.action === "type" && typedLines(step.text).length > 1) ||
+  (step.action === "press" && /\+enter$/i.test(step.text.replace(/\s/g, "")));
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
 // Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
@@ -385,6 +386,7 @@ module.exports = {
   beforeLooking,
   lookAgain,
   typedLines,
+  breaksLine,
   local,
   LocalCommands,
   programs,

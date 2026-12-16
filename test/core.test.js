@@ -124,9 +124,22 @@ test("line breaks are typed as lines, never as a key that sends", () => {
   ]);
 });
 
-test("a typed or spoken command with line breaks goes to the agent, which asks", () => {
-  const { LocalCommands } = require("../app/commands");
-  const commands = new LocalCommands();
-  assert.equal(commands.match("type Hello").action, "type");
-  assert.ok(!commands.match("type Hold\u2028To Tuesday\u2029Review"));
+test("line breaks and Enter with another key are asked about first", () => {
+  const { breaksLine, LocalCommands } = require("../app/commands");
+  const type = (text) => ({ action: "type", text });
+  const press = (text) => ({ action: "press", text });
+  for (const step of [
+    type("a\nb"),
+    type("a\u2028b"),
+    press("shift+enter"),
+    press("Primary + Enter"),
+  ])
+    assert.equal(breaksLine(step), true, step.text);
+  for (const step of [type("a b"), press("enter"), press("tab")])
+    assert.equal(breaksLine(step), false, step.text);
+  // A built-in command stays on this computer, line breaks or not.
+  assert.equal(
+    new LocalCommands().match("type Hold\u2028To Tuesday").action,
+    "type",
+  );
 });

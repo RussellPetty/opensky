@@ -336,10 +336,16 @@ const opened = [];
       `!$("approve").hidden && ${visible("stop")} && ${visible("approveWarning")} && ${visible("approveYes")} && ${visible("approveNo")}`,
     );
     assert.equal(await run(bar, '$("approveYes").disabled'), true);
-    await run(bar, '$("approveSaid").scrollTop = 1e6');
+    // Jumping to the end is not reading.
+    for (const id of ["approveSaid", "approveSteps"])
+      await run(bar, `$("${id}").scrollTop = 1e6`);
     await wait(200);
     assert.equal(await run(bar, '$("approveYes").disabled'), true);
-    await run(bar, '$("approveSteps").scrollTop = 1e6');
+    for (const id of ["approveSaid", "approveSteps"])
+      for (let at = 0; at <= 600; at += 60) {
+        await run(bar, `$("${id}").scrollTop = ${at}`);
+        await wait(40);
+      }
     await until(bar, '!$("approveYes").disabled');
     if (process.env.SMOKE_SHOT)
       fs.writeFileSync(
@@ -348,6 +354,25 @@ const opened = [];
       );
     await run(bar, '$("approveNo").click()');
     await until(bar, '$("approve").hidden');
+    // The same without a word from the agent, and for a built-in command,
+    // which still stays on this computer.
+    const asks = `!$("approve").hidden && !$("approveWarning").hidden`;
+    server.state.script.push({
+      steps: [{ action: "press", text: "shift+enter" }],
+    });
+    await run(bar, 'input.value="New line"; $("command").requestSubmit()');
+    await until(bar, asks + ' && $("approveSaid").textContent===""');
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
+    const sent = server.state.requests.length;
+    await run(
+      bar,
+      'input.value="type Hold\\u2028Review"; $("command").requestSubmit()',
+    );
+    await until(bar, asks);
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
+    assert.equal(server.state.requests.length, sent);
     console.log("Text with line breaks was shown first, all of it");
 
     // Saying yes runs the step and the request carries on.

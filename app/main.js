@@ -37,6 +37,7 @@ const {
   beforeLooking,
   lookAgain,
   typedLines,
+  breaksLine,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -678,7 +679,11 @@ function settleApproval(id, value) {
   ui("approve", null);
   resolve(value);
 }
-listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
+listen("approval", BAR, (_, id, ok) => {
+  // The Enter that said yes may still be down for a moment too.
+  submitted = driver.enterDown?.() ? Date.now() : 0;
+  settleApproval(id, ok === true);
+});
 let seenWindow = null;
 // What is in front: the window, or on a Mac the app. Throws when there is no
 // answer: input is then not sent anywhere.
@@ -839,9 +844,12 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
-  const broken = planned.some(
-    (s) => s.action === "type" && typedLines(s.text).length > 1,
-  );
+  const broken = planned.some(breaksLine);
+  // A built-in command is for the window it was given in, also after a question.
+  const origin = localOnly
+    ? (spoken?.window ?? (broken ? await frontWindow() : undefined))
+    : seenWindow;
+  if (token !== epoch) throw Error("Cancelled");
   if (
     unsure ||
     broken ||
@@ -851,7 +859,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       {
         said: String(said || "").slice(-12000),
         warning: broken
-          ? "This text has line breaks, typed as Shift + Enter. Most apps start a new line. A spreadsheet moves to another cell, and a notebook or terminal may run the line."
+          ? "Line breaks are typed as Shift + Enter, and Enter with another key depends on the app. Most apps start a new line. A spreadsheet moves to another cell, a chat may send, and a notebook or terminal may run the line."
           : "",
         steps: planned.map(describe),
         marks: planned
@@ -868,7 +876,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     );
   // Input goes to the window in the screenshot or nowhere. If another one has
   // come to the front, the agent is told to look again.
-  let expected = localOnly ? spoken?.window : seenWindow;
+  let expected = origin;
   const moved = async () => {
     if (!expected) return false;
     return (await frontWindow()) !== expected;
