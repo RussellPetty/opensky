@@ -370,6 +370,42 @@ function beforeLooking(steps, platform = process.platform) {
 const breaksLine = (step) =>
   (step.action === "type" && typedLines(step.text).length > 1) ||
   (step.action === "press" && /\+enter$/i.test(step.text.replace(/\s/g, "")));
+// A draft may come in pieces: text, Shift+Enter, more text. Put together it is
+// one text, shown and approved as a whole before any of it is typed.
+const pressed = (step, keys) =>
+  step.action === "press" &&
+  step.text.toLowerCase().replace(/\s/g, "") === keys;
+function joinLines(steps) {
+  const joined = [];
+  for (let i = 0; i < steps.length; i++) {
+    let text = "",
+      typed = false,
+      end = i;
+    for (let j = i; steps[i].action !== "wait" && j < steps.length; j++) {
+      const step = steps[j];
+      if (step.action === "wait") continue;
+      if (step.action === "type") typed = true;
+      else if (!pressed(step, "shift+enter")) break;
+      text += step.action === "type" ? step.text : "\n";
+      end = j + 1;
+    }
+    if (typed && end > i + 1) {
+      joined.push({ action: "type", text });
+      i = end - 1;
+    } else joined.push(steps[i]);
+  }
+  return joined;
+}
+// Text, a plain Enter, then more text: either a draft that would be sent half
+// done, or two things that need a look in between. The agent has to say which.
+function splitByEnter(steps) {
+  const typed = steps.findIndex((step) => step.action === "type");
+  if (typed < 0) return false;
+  const enter = steps.findIndex(
+    (step, i) => i > typed && pressed(step, "enter"),
+  );
+  return enter > 0 && steps.slice(enter).some((step) => step.action === "type");
+}
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
 // Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
@@ -387,6 +423,8 @@ module.exports = {
   lookAgain,
   typedLines,
   breaksLine,
+  joinLines,
+  splitByEnter,
   local,
   LocalCommands,
   programs,

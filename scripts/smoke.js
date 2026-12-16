@@ -364,6 +364,22 @@ const opened = [];
     await until(bar, asks + ' && $("approveSaid").textContent===""');
     await run(bar, '$("approveNo").click()');
     await until(bar, '$("approve").hidden');
+    // A draft in pieces is shown whole, before its first line is typed.
+    server.state.script.push({
+      steps: [
+        { action: "type", text: "First line" },
+        { action: "press", text: "shift+enter" },
+        { action: "type", text: "Second line" },
+      ],
+    });
+    await run(bar, 'input.value="Two lines"; $("command").requestSubmit()');
+    await until(
+      bar,
+      asks +
+        ' && /First line\\nSecond line/.test($("approveSteps").textContent)',
+    );
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
     const sent = server.state.requests.length;
     await run(
       bar,

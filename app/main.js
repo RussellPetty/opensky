@@ -38,6 +38,8 @@ const {
   lookAgain,
   typedLines,
   breaksLine,
+  joinLines,
+  splitByEnter,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -679,11 +681,7 @@ function settleApproval(id, value) {
   ui("approve", null);
   resolve(value);
 }
-listen("approval", BAR, (_, id, ok) => {
-  // The Enter that said yes may still be down for a moment too.
-  submitted = driver.enterDown?.() ? Date.now() : 0;
-  settleApproval(id, ok === true);
-});
+listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
 let seenWindow = null;
 // What is in front: the window, or on a Mac the app. Throws when there is no
 // answer: input is then not sent anywhere.
@@ -809,7 +807,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   }
   const token = epoch;
   // Only what will run now is shown for approval. The rest waits for a new look.
-  const all = validate(steps);
+  const all = joinLines(validate(steps));
+  if (!localOnly && splitByEnter(all))
+    return "Not done: text, Enter and more text came together. For a text with several lines, put the line breaks inside the text of one type action. To send or pick something, make Enter the last step.";
   steps = all.slice(0, beforeLooking(all));
   const waiting = steps.length < all.length;
   if (steps.some((s) => s.action === "speed")) {

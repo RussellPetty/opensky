@@ -112,21 +112,41 @@ function dropDisplay() {
   opening = null;
 }
 // Saying yes means having seen all of it. What does not fit has to be scrolled
-// through: jumping past a part leaves it unread.
+// through, in any order: jumping past a part leaves it unread.
 const readParts = [$("approveSaid"), $("approveSteps")];
-const readTo = new Map();
+const seen = new Map();
 function markRead() {
+  let all = true;
   for (const part of readParts) {
-    const to = readTo.get(part) || 0;
-    if (part.scrollTop <= to + 2)
-      readTo.set(part, Math.max(to, part.scrollTop + part.clientHeight));
+    const ranges = [...(seen.get(part) || [])];
+    ranges.push([part.scrollTop, part.scrollTop + part.clientHeight]);
+    ranges.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const [from, to] of ranges) {
+      const last = merged.at(-1);
+      if (last && from <= last[1] + 2) last[1] = Math.max(last[1], to);
+      else merged.push([from, to]);
+    }
+    seen.set(part, merged);
+    const [from, to] = merged[0];
+    if (from > 2 || to < part.scrollHeight - 2) all = false;
   }
-  const all = readParts.every(
-    (part) => (readTo.get(part) || 0) >= part.scrollHeight - 2,
-  );
   $("approveYes").disabled = !all;
   $("approveYes").textContent = all ? "Go ahead" : "Scroll to read it all";
 }
+// Enter says yes when it is let go, so it never reaches the app underneath.
+let enterDown = false;
+$("approveYes").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  event.preventDefault();
+  if (!event.repeat) enterDown = true;
+});
+$("approveYes").addEventListener("keyup", (event) => {
+  if (event.key !== "Enter" || !enterDown) return;
+  enterDown = false;
+  $("approveYes").click();
+});
+$("approveYes").addEventListener("blur", () => (enterDown = false));
 for (const part of readParts) {
   part.tabIndex = 0;
   part.addEventListener("scroll", markRead);
@@ -145,7 +165,7 @@ function approval(plan) {
   );
   $("approveWarning").hidden = !plan.warning;
   $("approveWarning").textContent = plan.warning || "";
-  readTo.clear();
+  seen.clear();
   for (const part of readParts) {
     part.scrollTop = 0;
   }

@@ -143,3 +143,27 @@ test("line breaks and Enter with another key are asked about first", () => {
     "type",
   );
 });
+
+test("a draft in pieces becomes one text, and Enter in the middle is refused", () => {
+  const { joinLines, splitByEnter } = require("../app/commands");
+  const type = (text) => ({ action: "type", text });
+  const press = (text) => ({ action: "press", text });
+  const click = { action: "click", x: 1, y: 1 };
+  const wait = { action: "wait" };
+  assert.deepEqual(
+    joinLines([click, type("a"), press("Shift + Enter"), wait, type("b")]),
+    [click, type("a\nb")],
+  );
+  assert.deepEqual(joinLines([press("shift+enter"), type("b")]), [type("\nb")]);
+  // Nothing to join: left as it was.
+  for (const steps of [
+    [press("shift+enter")],
+    [type("a"), press("enter")],
+    [click, wait, type("a"), wait],
+    [type("a"), press("tab"), type("b")],
+  ])
+    assert.deepEqual(joinLines(steps), steps);
+  assert.equal(splitByEnter([type("a"), press("enter"), type("b")]), true);
+  assert.equal(splitByEnter([click, type("a"), press("enter")]), false);
+  assert.equal(splitByEnter([press("enter"), type("a")]), false);
+});
