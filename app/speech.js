@@ -49,6 +49,12 @@ class Speech {
     this.resumed = false;
     this.full = false;
   }
+  // Called off in the middle of a sentence: the rest of it is not a new request.
+  hush() {
+    const talking = this.active;
+    this.reset();
+    this.full = talking;
+  }
   refuse() {
     this.reset();
     this.full = true;
@@ -58,7 +64,7 @@ class Speech {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
     const loud = isLoud(data);
-    // After a request that was too long, the rest of it is not a new one.
+    // What is left of a sentence that was called off or was too long.
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;
       if (this.quiet < 50) return;
@@ -66,7 +72,9 @@ class Speech {
     }
     this.parts.push(data);
     if (!this.active) {
-      if (this.parts.length > 14) this.parts.shift();
+      // Everything since a request that is still kept is kept too: a soft "no"
+      // may not be loud enough to be noticed, but it must be read.
+      if (this.parts.length > (this.said ? LONGEST : 14)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
         const prefix = this.parts;

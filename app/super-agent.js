@@ -69,10 +69,10 @@ class SuperAgent {
       this.prepare,
       this.rate,
     );
-    this.speech.watch = () => this.arm();
+    this.speech.watch = () => this.watch?.();
     this.speech.tooLong = () =>
       this.paused?.(
-        "That was longer than 30 seconds. Say it again in shorter parts.",
+        "That took longer than 30 seconds. Say it again in one go.",
       );
   }
   headers(extra) {
@@ -306,6 +306,12 @@ class SuperAgent {
   interrupt() {
     this.turn?.abort();
     this.speech.reset();
+    this.cancel();
+  }
+  // The person took over, perhaps while still speaking.
+  takeover() {
+    this.turn?.abort();
+    this.speech.hush();
     this.cancel();
   }
   close() {

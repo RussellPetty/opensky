@@ -97,7 +97,7 @@ Installers for all three platforms are built by the [release workflow](.github/w
 
 ## How it works
 
-The app captures the screen only while a request needs it, sends a screenshot with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. While listening is on, the microphone is open and each thing you say is sent to Viato once, when you finish speaking, to be turned into text.
+The app captures the screen only while a request needs it, sends a screenshot with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. While listening is on, the microphone is open and each thing you say is sent to Viato when you pause, to be turned into text. If you say more, or there is another sound, before anything was done, it is sent again with the new part.
 
 The Viato side lives in the Viato CRM: `/desktop/connect` (the approval page) and `/api/desktop/*` (sign-in exchange, account, one request step, transcription).
 

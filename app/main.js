@@ -440,7 +440,7 @@ async function letGo(token) {
 }
 // The person took over. Voice stays on, so they can simply say the next thing.
 function pause(message) {
-  if (live) live.interrupt();
+  if (live) live.takeover();
   else cancel();
   finish(message);
 }
@@ -545,7 +545,8 @@ function disarm() {
 // sending the request is not coming back, so it has to be gone once first.
 // Once it acts, act() checks the pointer and the window in front as well.
 function arm() {
-  disarm();
+  // Already watching: starting over would leave a gap.
+  if (monitor) return;
   const id = (monitor = setInterval(() => {
     if (id !== monitor) return;
     if (bar.isDestroyed()) return disarm();
@@ -553,6 +554,11 @@ function arm() {
     else if (away) return cameBack();
     if (typing()) pause("Paused · You started typing");
   }, 45));
+}
+// More is being said: go on watching, without a gap.
+function watch() {
+  arm();
+  if (typing()) pause("Paused · You started typing");
 }
 let requestId = 0;
 const requests = new Map();
@@ -1203,6 +1209,7 @@ function connect() {
       return media("frame");
     },
     arm,
+    watch,
     heard,
   }));
 }

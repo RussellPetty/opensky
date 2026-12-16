@@ -479,7 +479,10 @@ test("past 30 seconds the rest is not mistaken for a new request", async () => {
 
 test("typing is watched for while more is being said", async () => {
   let armed = 0;
-  const { loud, quiet, tick } = talk([], { arm: () => armed++ });
+  const { loud, quiet, tick } = talk([], {
+    arm: () => armed++,
+    watch: () => armed++,
+  });
   loud(20);
   quiet(20);
   await tick();
@@ -517,6 +520,40 @@ test("after a refusal, speaking still stops a typed request", async () => {
   quiet(10);
   loud(10);
   assert.ok(turn.signal.aborted);
+});
+
+test("taking over in the middle of a sentence lets go of all of it", async () => {
+  const { client, log, loud, quiet, tick } = talk([], {
+    watch: () => {},
+  });
+  loud(6); // a cough
+  quiet(20);
+  await tick();
+  loud(20); // "do not"
+  client.takeover(); // a key was pressed
+  loud(20); // "press Enter"
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 1);
+  quiet(50);
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 2);
+});
+
+test("a soft word before more speech is kept", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(20);
+  quiet(20);
+  await tick();
+  loud(3); // a soft "no", too short to be noticed
+  quiet(40);
+  loud(20);
+  quiet(20);
+  await tick();
+  // All of it: 20 + 15, what followed, and the pause that ended it.
+  assert.equal(log.heard[1].blocks, 20 + 15 + 5 + 3 + 40 + 20 + 15);
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {
