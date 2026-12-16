@@ -72,7 +72,8 @@ class SuperAgent {
     this.speech.useTranscription((audio, signal) =>
       this.transcribe(audio, signal),
     );
-    this.speech.working = () => !!this.turn && !this.turn.signal.aborted;
+    this.speech.working = () => this.working?.() ?? !!this.turn;
+    this.speech.heard = () => this.heard?.();
   }
   headers(extra) {
     return { [keyHeader]: this.key, ...extra };
@@ -114,14 +115,21 @@ class SuperAgent {
       if (audio) {
         // Typing, or coming back to the bar, pauses while speech is read too.
         this.arm();
-        const heard = (await this.heard?.()) ?? true;
-        if (turn.signal.aborted) return;
         this.status("Listening…");
-        text = await this.speech.transcript(audio, turn.signal);
+        const words = await this.speech.transcript(audio, turn.signal);
         if (turn.signal.aborted) return;
+        text = words.text;
         if (!text) return this.done("Listening…");
-        const step = this.shortcuts.match(text, this.language);
+        // Only what was said in one go runs as it is. Anything added may be a
+        // correction, and that takes understanding.
+        const step = words.single && this.shortcuts.match(text, this.language);
         if (step) {
+          // Without knowing what was in front, it could land anywhere.
+          if (this.heard && !words.target)
+            throw Object.assign(Error("Paused · Say it again."), {
+              paused: true,
+            });
+          const heard = words.target ?? true;
           const result = await this.act(validate([step]), true, "", heard);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);

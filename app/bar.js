@@ -88,9 +88,10 @@ function action(name) {
 }
 $("action").onclick = () => {
   const name = pendingAction;
+  // The instructions stay in sight while they are followed.
+  if (name === "screen") return viato.send("screenAccess");
   status("");
   if (name === "signin") viato.send("panel", "account");
-  else if (name === "screen") viato.send("panel", "permissions");
   else viato.invoke("open", name);
 };
 const reason = (e) =>

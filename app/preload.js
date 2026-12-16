@@ -13,6 +13,7 @@ const channels = {
       "audio",
       "command",
       "panel",
+      "screenAccess",
       "approval",
     ],
     invoke: ["voice", "settings", "open"],

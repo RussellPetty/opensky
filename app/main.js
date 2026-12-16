@@ -317,6 +317,10 @@ const openMicrophone = () =>
   shell.openExternal(
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   );
+const openScreenAccess = () =>
+  shell.openExternal(
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  );
 // What a permission check in the panel may use, and until when.
 let panelMicUntil = 0;
 let panelScreenUntil = 0;
@@ -338,10 +342,7 @@ handle("permissions", PANEL, async (_, action) => {
         "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
       );
   }
-  if (action === "screen" && mac)
-    shell.openExternal(
-      "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-    );
+  if (action === "screen" && mac) openScreenAccess();
   if (action === "mic" && mac)
     await requestMicrophone(systemPreferences, openMicrophone);
   if (action === "mic" && process.platform === "win32")
@@ -555,8 +556,6 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
-// Why the screen was refused, when it was. The page only learns that it was.
-let screenTrouble = "";
 // The header of a WebM file: its signature, then the document type by name.
 const isWebm = (data) => {
   const head = Buffer.from(data, 0, Math.min(64, data.byteLength));
@@ -568,9 +567,9 @@ listen("result", BAR, (_, id, value, error) => {
   if (value == null)
     return request.settle(
       null,
-      screenTrouble ||
+      request.trouble ||
         (typeof error === "string" && error ? error : "Screen capture failed."),
-      screenTrouble ? "screen" : undefined,
+      request.trouble ? "screen" : undefined,
     );
   // A recording is raw bytes; a screenshot or crop is an image data URL.
   const expected =
@@ -617,7 +616,6 @@ async function media(kind, arg) {
       () => requests.get(id)?.settle(null, "Screen capture timed out."),
       25000,
     );
-    screenTrouble = "";
     requests.set(id, {
       kind,
       settle: (value, error, action) => {
@@ -1206,6 +1204,7 @@ function connect() {
     },
     arm,
     heard,
+    working: () => busy,
   }));
 }
 function fail(e) {
@@ -1253,9 +1252,12 @@ handle("finish", PANEL, (_, listen) => {
   if (listen === true) ui("listen");
   return state;
 });
-listen("panel", BAR, (_, view) =>
-  openPanel(["account", "permissions"].includes(view) ? view : ""),
-);
+listen("panel", BAR, (_, view) => openPanel(view === "account" ? view : ""));
+// On a Mac straight to the switch itself: the app may be told all is well.
+listen("screenAccess", BAR, () => {
+  if (mac) openScreenAccess();
+  else openPanel("permissions");
+});
 listen("closePanel", PANEL, () => {
   cancelSignIn();
   panel?.hide();
@@ -1467,15 +1469,22 @@ else
             req.frame === panel.webContents.mainFrame &&
             panelScreenUntil === until &&
             Date.now() < until);
-        if (!allowed()) return callback({});
+        if (!allowed()) return callback(null);
         const refuse = (found, cause) => {
           console.warn(
             "No picture of the screen.",
             found,
             cause?.message || "",
           );
-          if (allowed()) screenTrouble = screenProblem(process.platform, found);
-          callback({});
+          // The page only learns that it was refused, not why.
+          if (!bar.isDestroyed() && req.frame === bar.webContents.mainFrame)
+            for (const id of wanted)
+              if (requests.has(id))
+                requests.get(id).trouble = screenProblem(
+                  process.platform,
+                  found,
+                );
+          callback(null);
         };
         try {
           const sources = await desktopCapturer.getSources({
@@ -1487,7 +1496,7 @@ else
             (sources.length === 1 ? sources[0] : null);
           // Stop may have come in while the screens were being listed.
           if (!video) return refuse(sources.length);
-          callback(allowed() ? { video } : {});
+          callback(allowed() ? { video } : null);
         } catch (cause) {
           refuse(0, cause);
         }

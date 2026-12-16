@@ -314,7 +314,10 @@ function talk() {
   const { Speech } = require("../app/speech");
   const log = { starts: 0, uploads: [], reads: [], words: null };
   const speech = new Speech(
-    () => log.starts++,
+    () => {
+      log.starts++;
+      speech.reset();
+    },
     (audio) => {
       log.uploads.push(audio);
       log.stop = new AbortController();
@@ -339,7 +342,7 @@ function talk() {
     log,
     loud: (count) => say(8000, count),
     quiet: (count) => say(0, count),
-    tick: () => new Promise((resolve) => setImmediate(resolve)),
+    tick: () => new Promise((resolve) => setTimeout(resolve, 60)),
   };
 }
 
@@ -365,7 +368,9 @@ test("more words while speech is being read are added, not a new request", async
   quiet(40);
   await tick();
   log.reads[1]("and turn on Bluetooth.");
-  assert.equal(await log.words, "Open System Settings and turn on Bluetooth.");
+  const { text, single } = await log.words;
+  assert.equal(text, "Open System Settings and turn on Bluetooth.");
+  assert.equal(single, false);
   assert.equal(log.starts, 1);
   assert.equal(log.uploads.length, 1);
 });
@@ -379,20 +384,80 @@ test("noise while speech is being read changes nothing", async () => {
   log.reads[0]("Open System Settings");
   await tick();
   log.reads[1]("");
-  assert.equal(await log.words, "Open System Settings");
+  const { text, single } = await log.words;
+  assert.equal(text, "Open System Settings");
+  assert.equal(single, true);
   assert.equal(log.starts, 1);
 });
 
-test("endless noise cannot hold a request back for longer than 30 seconds", async () => {
+test("a command belongs to what was in front when it was said", async () => {
+  const { speech, log, loud, quiet, tick } = talk();
+  let front = "A";
+  speech.heard = async () => front;
+  loud(6); // a cough, with A in front
+  quiet(40);
+  front = "B";
+  loud(10); // "Click"
+  quiet(20);
+  front = "C"; // switched before the pause was over
+  quiet(20);
+  log.reads[0]("");
+  await tick();
+  log.reads[1]("Click");
+  const words = await log.words;
+  assert.deepEqual(words, { text: "Click", single: true, target: "B" });
+});
+
+test("a correction that has only just started is waited for", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(10);
   quiet(40);
-  loud(5000);
-  log.reads[0]("Open System Settings");
+  loud(3);
+  log.reads[0]("Press Enter");
   await tick();
-  log.reads[1]("");
-  assert.equal(await log.words, "Open System Settings");
+  loud(20);
+  quiet(40);
+  await tick();
+  log.reads[1]("No, stop.");
+  assert.equal((await log.words).text, "");
+});
+
+test("taking a request back needs nothing but that", async () => {
+  for (const [later, text] of [
+    ["Never mind.", ""],
+    ["Don’t do that", ""],
+    ["Do it", "Open Mail Do it"],
+    ["Stop the music", "Open Mail Stop the music"],
+  ]) {
+    const { log, loud, quiet, tick } = talk();
+    loud(10);
+    quiet(40);
+    loud(10);
+    quiet(40);
+    log.reads[0]("Open Mail");
+    await tick();
+    log.reads[1](later);
+    assert.equal((await log.words).text, text);
+  }
+});
+
+test("speech past 30 seconds starts over and is never ignored", () => {
+  const { log, loud, quiet } = talk();
+  loud(1500);
   assert.equal(log.uploads.length, 1);
+  quiet(10);
+  loud(10);
+  assert.equal(log.starts, 2);
+});
+
+test("a microphone that stops does not leave a request waiting", async () => {
+  const { speech, log, loud, quiet } = talk();
+  loud(10);
+  quiet(40);
+  loud(10);
+  speech.last -= 5000;
+  log.reads[0]("Open Mail");
+  await assert.rejects(log.words, /microphone stopped/);
 });
 
 test("stopping while more is being said ends the request", async () => {
