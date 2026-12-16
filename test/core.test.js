@@ -158,6 +158,7 @@ test("a draft in pieces is refused, sending and picking are not", () => {
     [type("a"), press("primary+enter"), type("b")],
     [type("a"), type("\nb")],
     [press("1"), press("shift+enter"), press("2")],
+    [press("shift+shift+a"), press("enter"), press("b")],
     [press("shift+a"), press("enter"), type("b")],
     [type("a\n"), { action: "wait" }, type("b")],
   ];

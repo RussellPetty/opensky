@@ -401,7 +401,7 @@ if (process.platform === "linux") {
     await until(
       bar,
       asks +
-        ' && $("approveSteps").textContent==="press enter" && $("approveWarning").textContent.includes("longer text")',
+        ' && $("approveSteps").textContent==="press enter" && $("approveWarning").textContent.includes("part of a longer text")',
     );
     const refusal = JSON.parse(
       server.state.requests.findLast((r) => r.path.includes("/chat/")).body,
@@ -429,6 +429,20 @@ if (process.platform === "linux") {
     await run(bar, '$("approveNo").click()');
     await until(bar, '$("approve").hidden');
     assert.equal(server.state.requests.length, sent);
+    // Put off until after a click, a text with line breaks is remembered too.
+    server.state.script.push({
+      steps: [
+        { action: "click", x: 20, y: 20 },
+        { action: "type", text: "Hi Sam,\nHere are the edits." },
+      ],
+    });
+    await run(bar, 'input.value="Write to Sam"; $("command").requestSubmit()');
+    await until(
+      bar,
+      '!$("approve").hidden && $("approveSteps").textContent==="click" && $("approveWarning").textContent.includes("part of a longer text")',
+    );
+    await run(bar, '$("approveNo").click()');
+    await until(bar, '$("approve").hidden');
     assert.deepEqual(sentKeys, [], "nothing was typed before a yes");
     console.log("Text with line breaks was shown first, all of it");
 

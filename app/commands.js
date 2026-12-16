@@ -379,7 +379,7 @@ const breaksLine = (step) =>
 const writesText = (step) =>
   step.action === "type" ||
   (step.action === "press" &&
-    /^(?:shift\+)?(?:space|[^\s+])$/.test(
+    /^(?:shift\+)*(?:space|[^\s+])$/.test(
       step.text.toLowerCase().replace(/\s/g, ""),
     ));
 function draftInPieces(steps) {
