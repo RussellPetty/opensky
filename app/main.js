@@ -363,14 +363,22 @@ function show() {
   bar.show();
   bar.focus();
   ui("focus");
+  cameBack();
 }
 // Any window of ours that would receive keys, the bar or Settings.
 const ownFocus = () =>
   [bar, panel].some((win) => win && !win.isDestroyed() && win.isFocused());
 // Hand the keyboard back to the app the person was using. Cancelled work must
 // not move the focus or hide anything, so the request is checked at each wait.
+let away = false;
 async function release(token) {
-  if (token !== epoch || !ownFocus()) return;
+  if (token !== epoch) return;
+  // Until the focus is gone, having it is not the person coming back.
+  away = false;
+  if (ownFocus()) await letGo(token);
+  if (token === epoch) away = !ownFocus();
+}
+async function letGo(token) {
   if (mac) {
     bar.blur();
     await delay(30);
@@ -393,6 +401,30 @@ async function release(token) {
   }
   bar.blur();
   if (previous) driver.focus?.(previous);
+}
+// The person took over. Voice stays on, so they can simply say the next thing.
+function pause(message) {
+  if (live) live.interrupt();
+  else cancel();
+  finish(message);
+}
+// Coming back to one of our windows while something is pending means they want
+// something else. Answering a question in the bar is the exception.
+function cameBack() {
+  if (busy && away && !approval) pause("Paused");
+}
+function takeover(message = "Paused · You took control") {
+  return Object.assign(Error(message), { paused: true });
+}
+// The Enter that sent a request may still be down for a moment.
+let submitted = 0;
+function typing() {
+  if (submitted) {
+    if (Date.now() - submitted < 1500 && driver.enterDown?.())
+      return driver.typing(13);
+    submitted = 0;
+  }
+  return driver.typing();
 }
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
@@ -476,19 +508,12 @@ function disarm() {
 // Once it acts, act() checks the pointer and the window in front as well.
 function arm() {
   disarm();
-  const since = Date.now();
-  let left = false;
   const id = (monitor = setInterval(() => {
     if (id !== monitor) return;
     if (bar.isDestroyed()) return disarm();
-    const own = ownFocus();
-    const back = own && left;
-    if (!own) left = true;
-    // The Enter that sent the request may still be down for a moment.
-    const typed = driver.typing() && (!own || Date.now() - since > 400);
-    if (!back && !typed) return;
-    live?.interrupt();
-    finish(back ? "Paused" : "Paused · You started typing");
+    if (!ownFocus()) away = true;
+    else if (away) return cameBack();
+    if (typing()) pause("Paused · You started typing");
   }, 45));
 }
 let requestId = 0;
@@ -689,6 +714,7 @@ async function approve(plan, token) {
   if (token !== epoch) throw Error("Cancelled");
   visibility?.restore();
   if (!bar.isVisible()) bar.showInactive();
+  away = false;
   const id = ++approvalId;
   const ok = await new Promise((resolve) => {
     approval = {
@@ -722,15 +748,21 @@ async function approve(plan, token) {
 }
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
-const heard = async () => ({
-  window: await frontWindow().catch(() => "unknown"),
-  pointer: await cursor(),
-});
+const heard = async () => {
+  away = !ownFocus();
+  const pointer = await cursor();
+  return { pointer, window: await frontWindow().catch(() => "unknown") };
+};
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time.
 async function act(steps, localOnly = false, said = "", spoken = null) {
   disarm();
   if (!localOnly) shortcuts.reset();
+  // Back in the bar since the last look: this is no longer wanted.
+  if (away && ownFocus()) {
+    pause("Paused");
+    throw Error("Cancelled");
+  }
   const token = epoch;
   validate(steps);
   if (steps.some((s) => s.action === "speed")) {
@@ -769,9 +801,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       token,
     );
   // Input goes to the window in the screenshot or nowhere. If another one has
-  // come to the front, the agent is told to look again. Opening an app,
-  // clicking or a shortcut may change windows on purpose, so after one of
-  // those the next screenshot decides.
+  // come to the front, the agent is told to look again.
   let expected = localOnly ? spoken?.window : seenWindow;
   const moved = async () => {
     if (!expected) return false;
@@ -781,7 +811,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   // the person.
   const switched = (message) => {
     if (token !== epoch) throw Error("Cancelled");
-    if (localOnly) throw Error("Paused · A different window came to the front");
+    if (localOnly)
+      throw takeover("Paused · A different window came to the front");
     return message;
   };
   // Never act with one of our own windows in front.
@@ -800,20 +831,23 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   let last = restored || (await cursor()),
     result = "";
   if (token !== epoch) throw Error("Cancelled");
+  // A spoken "click" means the spot where the pointer was at the time.
   if (
     spoken?.pointer &&
     steps.some(
       (s) =>
         s.x == null && (s.action.includes("click") || s.action === "scroll"),
-    ) &&
-    movedDuringAction(mode, spoken.pointer, last)
-  )
-    throw Error("Paused · The pointer moved. Say it again.");
+    )
+  ) {
+    if (movedDuringAction(mode, spoken.pointer, last))
+      throw takeover("Paused · The pointer moved. Say it again.");
+    last = spoken.pointer;
+  }
   const check = async () => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
-    if (movedDuringAction(mode, last, current) || ownFocus() || driver.typing())
-      throw Error("Paused · You took control");
+    if (movedDuringAction(mode, last, current) || ownFocus() || typing())
+      throw takeover();
     return current;
   };
   // The system moves the pointer a moment after it is asked to. Until then it
@@ -822,18 +856,27 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     for (let i = 0; ; i++) {
       const at = await cursor();
       if (token !== epoch) throw Error("Cancelled");
-      if (ownFocus() || driver.typing())
-        throw Error("Paused · You took control");
+      if (ownFocus() || typing()) throw takeover();
       if (Math.abs(at.x - last.x) <= 1 && Math.abs(at.y - last.y) <= 1) return;
       if (
         movedDuringAction(mode, from, at) &&
         movedDuringAction(mode, last, at)
       )
-        throw Error("Paused · You took control");
-      // Not there in time: check() decides whether it is close enough.
-      if (i === 12) return;
+        throw takeover();
+      if (i === 12) {
+        if (movedDuringAction(mode, last, at))
+          throw Error("The pointer didn’t move. Try again.");
+        return;
+      }
       await delay(10);
     }
+  };
+  // Opening an app, clicking or a shortcut may change windows on purpose. What
+  // is in front right after it is what the rest of the steps are for. A window
+  // that comes up later than that means looking at the screen again.
+  const settle = async () => {
+    if (expected) expected = await frontWindow().catch(() => "unknown");
+    if (token !== epoch) throw Error("Cancelled");
   };
   for (const s of validate(steps)) {
     const a = s.action;
@@ -841,7 +884,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     const pointerInput = a.includes("click") || a === "scroll";
     if (
       (pointerInput ||
-        ["press", "type", "record", "copy_region"].includes(a)) &&
+        ["move", "press", "type", "record", "copy_region"].includes(a)) &&
       (await moved())
     )
       return switched(stoppedEarly);
@@ -870,6 +913,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "record") {
       if (!localOnly) await check();
+      if (token !== epoch) throw Error("Cancelled");
       const data = await media("record", s.seconds);
       if (token !== epoch) return;
       const file = path.join(
@@ -882,9 +926,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "open") {
       if (!localOnly) await check();
-      expected = null;
       await openProgram(s.text);
       if (!localOnly) await delay(220);
+      await settle();
       continue;
     }
     if (a === "wait") {
@@ -917,8 +961,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         await arrive(from);
         if (frames > 1) await delay(12);
       }
-      // Where focus follows the pointer, our own move may have changed it.
-      if (expected && driver.hypr) expected = await frontWindow();
       if (a.includes("click")) await delay(15);
       if (
         a.includes("click") ||
@@ -927,6 +969,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         observed = await check();
     }
     if (pointerInput) {
+      if (token !== epoch) throw Error("Cancelled");
       if (visibility.park(last)) await delay(35);
       // Last look before acting: the right window is still in front, and the
       // person has not moved the pointer or pressed Stop meanwhile.
@@ -949,11 +992,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
           observed = await check();
         }
         // One pixel is rounding on a scaled display.
-        if (off(1)) throw Error("Paused · You took control");
+        if (off(1)) throw takeover();
       }
     }
     if (a.includes("click")) {
-      expected = null;
       await driver.click(
         last,
         a === "right_click" ? "right" : "left",
@@ -962,7 +1004,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "scroll") await driver.scroll(s.dy);
     if (a === "press") {
-      expected = null;
       // Otherwise our global stop shortcut intercepts Escape before it
       // reaches the active app (e.g. leaving a text box in Excalidraw).
       const sendEscape =
@@ -985,6 +1026,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
+    if (a === "press" || a.includes("click")) await settle();
   }
   return result;
 }
@@ -1031,6 +1073,10 @@ function connect() {
         bar.hide();
         openPanel("welcome");
       }
+    },
+    paused: (message) => {
+      cancel();
+      finish(message);
     },
     status: (text) => {
       busy = true;
@@ -1158,6 +1204,8 @@ listen("command", BAR, async (_, input) => {
   // The bar only works for a signed-in person with a Super Agent.
   if (!ready()) return openPanel("welcome");
   const step = shortcuts.match(input, config.language);
+  submitted = Date.now();
+  away = false;
   if (live) live.interrupt();
   else cancel();
   watchEscape();
@@ -1183,7 +1231,9 @@ listen("command", BAR, async (_, input) => {
       await client.ask(input).catch((e) => client.fail(e.message, e.action));
     }
   } catch (e) {
-    if (token === epoch) fail(e);
+    if (token !== epoch) return;
+    if (e.paused) pause(e.message);
+    else fail(e);
   }
 });
 function windowFor(file, options) {
@@ -1227,6 +1277,7 @@ function openPanel(view = "") {
       title: name,
       icon: path.join(__dirname, "../assets/window.png"),
     });
+    panel.on("focus", cameBack);
     panel.once("ready-to-show", () => {
       panel.show();
       panel.focus();
@@ -1378,6 +1429,7 @@ else
       position(bar.getBounds().height),
     );
     bar.once("ready-to-show", open);
+    bar.on("focus", cameBack);
     bar.on("closed", () => {
       quitting = true;
       disarm();

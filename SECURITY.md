@@ -9,7 +9,7 @@ Viato Desktop can click and type in apps with your desktop permissions. A model 
 - Every action is checked before it runs: only the listed kinds of action, positions inside the screenshot, known apps, single keyboard shortcuts.
 - If the agent explains what it is doing while it acts, the app stops and asks you before anything happens.
 - With **Ask before it acts** on (Settings → Preferences), every set of clicks, keystrokes, app launches, screen recordings and clipboard changes waits for your OK, with the full text it would type. This setting belongs to the computer and stays on when someone else signs in.
-- On Windows and Linux X11, clicks and typing go to the window the agent saw in its screenshot. If another window has come to the front, nothing is sent and the agent looks again. Mac and Hyprland cannot check this, so leave the app you are working in at the front.
+- Clicks and typing go to the window the agent saw in its screenshot. If another window has come to the front, nothing is sent and the agent looks again. A few Mac apps do not say which of their windows is in front; for those only the app is checked. A window that comes up in the instant between the check and the click cannot be caught.
 - Turning on Fast mode by voice asks you first, because it doubles what requests cost.
 
 Keep private windows closed and watch each action. For anything that matters, turn **Ask before it acts** on.

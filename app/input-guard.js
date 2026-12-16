@@ -58,12 +58,13 @@ function alignWindowsPointer(target, current, screen, move, mode) {
   throw Error("Paused · The pointer moved off target");
 }
 
-function windowsTyping(held) {
+// `except` is a key to leave out: the Enter that sent the request.
+function windowsTyping(held, except) {
   for (let vk = 8; vk < 223; vk++) {
     // VK_GAMEPAD_A through VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT are controller
     // states. A separately mapped keyboard key still counts as typing.
     if (vk >= 0xc3 && vk <= 0xda) continue;
-    if (held(vk) < 0) return true;
+    if (vk !== except && held(vk) < 0) return true;
   }
   return false;
 }

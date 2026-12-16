@@ -71,7 +71,7 @@ function quartz() {
     post(0, e);
     release(e);
   };
-  // Which app is in front. Objective-C calls need one signature per shape.
+  // Which window is in front. Objective-C calls need one signature per shape.
   ffi.load("/System/Library/Frameworks/AppKit.framework/AppKit");
   const objc = ffi.load("/usr/lib/libobjc.A.dylib");
   const named = objc.func("void *objc_getClass(const char *)");
@@ -81,10 +81,54 @@ function quartz() {
   const workspace = object(named("NSWorkspace"), selector("sharedWorkspace"));
   const frontmost = selector("frontmostApplication");
   const processId = selector("processIdentifier");
+  const application = lib.func("void *AXUIElementCreateApplication(int)");
+  const patience = lib.func(
+    "int AXUIElementSetMessagingTimeout(void *, float)",
+  );
+  const attribute = lib.func(
+    "int AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)",
+  );
+  const same = lib.func("bool CFEqual(void *, void *)");
+  const string = lib.func(
+    "void *CFStringCreateWithCString(void *, const char *, uint32_t)",
+  );
+  const focusedWindow = string(null, "AXFocusedWindow", 0x08000100);
+  // The last window seen, kept so it can be compared, and its number.
+  let known = null,
+    count = 0;
+  // The app's focused window: a number that changes when the window does, "-"
+  // when the app has none or does not say, "" when there is no answer.
+  function windowOf(pid) {
+    const app = application(pid);
+    if (!app) return "";
+    try {
+      patience(app, 0.25);
+      const out = [null];
+      const code = attribute(app, focusedWindow, out);
+      // No value, attribute not supported, or Accessibility not allowed (and
+      // then nothing is sent anywhere either).
+      if ([-25212, -25205, -25208, -25211].includes(code)) return "-";
+      if (code || !out[0]) return "";
+      if (known && same(known, out[0])) release(out[0]);
+      else {
+        if (known) release(known);
+        known = out[0];
+        count++;
+      }
+      return String(count);
+    } finally {
+      release(app);
+    }
+  }
   return {
     front() {
       const app = object(workspace, frontmost);
-      return app ? integer(app, processId) : 0;
+      const pid = app ? integer(app, processId) : 0;
+      // One of our own windows needs no closer look, and asking ourselves
+      // would wait for an answer only we can give.
+      if (pid === process.pid) return "own";
+      const window = pid > 0 ? windowOf(pid) : "";
+      return window && pid + ":" + window;
     },
     typing: () => idle(1, 10) < 0.032,
     move: (p) => emit(mouse(null, 5, p, 0)),
@@ -135,7 +179,8 @@ function windows() {
   return {
     active,
     focus,
-    typing: () => windowsTyping(held),
+    typing: (except) => windowsTyping(held, except),
+    enterDown: () => held(13) < 0,
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
     },

@@ -140,11 +140,32 @@ const opened = [];
 
   // Right after setup the app's own window was in front. A command must still
   // hand the keyboard back instead of reading that as the person taking over.
+  let allowed = true;
   if (process.platform === "darwin") {
-    // The check that input only reaches the app in the screenshot needs this.
-    const front = require("../app/native").front();
-    assert.ok(Number.isInteger(front) && front > 0, "front app: " + front);
-    console.log("The app in front is known", front === process.pid);
+    allowed =
+      require("electron").systemPreferences.isTrustedAccessibilityClient(false);
+    // The check that input only reaches the window in the screenshot. A second
+    // look at the same window has to give the same answer.
+    const { execFileSync } = require("node:child_process");
+    const front = () => require("../app/native").front();
+    execFileSync("/usr/bin/open", ["-a", "TextEdit"]);
+    execFileSync("/usr/bin/open", ["-a", "Finder", "/"]);
+    await wait(2500);
+    const first = front();
+    assert.match(first, allowed ? /^\d+:\d+$/ : /^\d+:-$/);
+    assert.equal(front(), first);
+    if (allowed) {
+      execFileSync(
+        "/usr/bin/osascript",
+        ["-e", 'tell application "Finder" to make new Finder window'],
+        { timeout: 20000 },
+      );
+      await wait(1500);
+      const second = front();
+      assert.equal(second.split(":")[0], first.split(":")[0]);
+      assert.notEqual(second, first);
+    }
+    console.log("The window in front is known; Accessibility", allowed);
   }
   if (process.platform !== "linux") {
     const { app: electronApp } = require("electron");
@@ -161,7 +182,8 @@ const opened = [];
       "| said:",
       said,
     );
-    assert.equal(said, "Done");
+    if (allowed) assert.equal(said, "Done");
+    else assert.match(said, /Allow Accessibility/);
     assert.equal(bar.isFocused(), false);
     console.log("A command after setup was not mistaken for taking over");
   }
