@@ -28,7 +28,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## Built-in commands
 
-Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If you say more, or there is another sound, before it runs, it goes to the agent instead.
+Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If more is heard before it runs, it goes to the agent instead.
 
 | Command                                               | What happens                              |
 | ----------------------------------------------------- | ----------------------------------------- |
@@ -97,7 +97,7 @@ Installers for all three platforms are built by the [release workflow](.github/w
 
 ## How it works
 
-The app captures the screen only while a request needs it, sends a screenshot with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. While listening is on, the microphone is open and each thing you say is sent to Viato when you pause, to be turned into text. If you say more, or there is another sound, before anything was done, it is sent again with the new part.
+The app captures the screen only while a request needs it, sends a screenshot with your words to Viato, and receives either an answer or a short list of actions (click, type, scroll, press a shortcut, highlight). It checks each action, carries it out, and sends the new screen back, for at most 20 steps per request. While listening is on, the microphone is open and each thing you say is sent to Viato when you pause, to be turned into text. If more is heard before anything was done, it is sent again with the new part.
 
 The Viato side lives in the Viato CRM: `/desktop/connect` (the approval page) and `/api/desktop/*` (sign-in exchange, account, one request step, transcription).
 

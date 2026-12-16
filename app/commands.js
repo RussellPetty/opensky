@@ -368,7 +368,8 @@ function beforeLooking(steps, platform = process.platform) {
   return steps.length;
 }
 // Whether a step types line breaks or presses Enter with another key. Both do
-// different things in different apps, so the person is asked first.
+// different things in different apps, so someone who
+// approves each action is warned about it.
 const breaksLine = (step) =>
   (step.action === "type" && typedLines(step.text).length > 1) ||
   (step.action === "press" && /\+enter$/i.test(step.text.replace(/\s/g, "")));

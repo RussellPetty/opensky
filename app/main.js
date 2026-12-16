@@ -833,8 +833,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const token = epoch;
   // Only what will run now is shown for approval. The rest waits for a new look.
   const all = validate(steps);
-  // Once a request has line breaks, carried out or not, everything it does is
-  // shown first, Enter included. A draft in pieces is refused before anything is.
+  // With approval on, a request that has line breaks, carried out or not, comes
+  // with a warning from then on, and a draft in pieces is refused: it could not
+  // be read whole before the first part is typed.
   const pieces = config.confirm && !localOnly && draftInPieces(all);
   if (pieces || all.some(breaksLine)) linesIn = epoch;
   if (pieces) {
@@ -1022,7 +1023,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       mark(s);
       continue;
     }
-    if (a !== "wait") live?.begun();
+    if (!["wait", "type"].includes(a)) live?.begun();
     if (a === "copy_region") {
       const data = await media("crop", s);
       await check();
@@ -1049,6 +1050,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       );
       await fs.promises.writeFile(file, Buffer.from(data));
       result = "Saved " + file;
+      // The person may well have used the computer meanwhile: look again.
+      if (!localOnly && s !== steps.at(-1))
+        return [result, lookAgain].join(". ");
       continue;
     }
     if (a === "open") {
@@ -1148,12 +1152,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         if (row) {
           if (await moved()) return switched(stoppedEarly);
           await check();
+          live?.begun();
           await driver.press("shift+enter");
           await delay(12);
         }
         for (const chunk of line.match(/.{1,60}/gsu) || []) {
           if (await moved()) return switched(stoppedEarly);
           await check();
+          live?.begun();
           await driver.type(chunk);
           await delay(12);
         }
@@ -1235,6 +1241,8 @@ function connect() {
         seenWindow = after === front ? after : "changed";
         if (after === front || attempt === 2) return picture;
         front = after;
+        // The next picture has to be a new one.
+        await delay(250);
       }
     },
     arm,

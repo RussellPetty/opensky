@@ -67,8 +67,10 @@ function quartz() {
   const idle = lib.func(
     "double CGEventSourceSecondsSinceLastEventType(int, uint32_t)",
   );
+  // Into the person's session, past the point where the keyboard itself is
+  // counted. Otherwise our own typing looks like theirs (see `typing`).
   const emit = (e) => {
-    post(0, e);
+    post(1, e);
     release(e);
   };
   // Which window is in front. Objective-C calls need one signature per shape.

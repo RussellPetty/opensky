@@ -626,11 +626,30 @@ test("what the agent said along the way is part of the answer", async () => {
   assert.equal(client.history.at(-1).content, full);
 });
 
+test("what was read in an approval is still remembered", async () => {
+  const first = act([{ action: "scroll", dy: 50 }]);
+  const body = await first.json();
+  body.choices[0].message.content = "Jo is free on Tuesday.\nUnpaid: #12";
+  const { client, events } = setup(
+    [Response.json(body), answer("Unpaid: #123\nShall I book it?")],
+    { confirms: () => true },
+  );
+  await client.ask("find a time");
+  assert.deepEqual(events.at(-1), ["done", "Unpaid: #123\nShall I book it?"]);
+  assert.equal(
+    client.history.at(-1).content,
+    "Jo is free on Tuesday.\nUnpaid: #12\nUnpaid: #123\nShall I book it?",
+  );
+});
+
 test("a question mark in an address or in quotes is not a question", async () => {
   for (const said of [
     "I’ll open https://example.org/search?q=notes now.",
     "I’ll open www.example.org/search?q=notes now.",
     "I’ll append a “?” to the title.",
+    "I’ll open example.org/search?q=notes now.",
+    "I’ll append `?q=notes` to the URL.",
+    "I’ll type notes; then press Enter.",
   ]) {
     const reply = act([{ action: "press", text: "enter" }]);
     const body = await reply.json();
@@ -655,6 +674,11 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Publish https://example.org/draft?",
     "Να το στείλω;",
     "Ուղարկե՞մ։",
+    "**Should I publish https://example.org/draft?**",
+    "Να το στείλω στον Alex;",
+    "Να πατήσω «Αποστολή»;",
+    "发送吗？我等你。",
+    "Shall I click “Send”?",
   ]) {
     const reply = Response.json({
       choices: [
@@ -984,7 +1008,10 @@ test("a yes covers what ran; the rest of the same request is asked about again",
     "I will send this to Alex.",
   ]);
   // Already read in the question, so not said again with the answer.
-  assert.equal(client.history.at(-1).content, "Sent.");
+  assert.equal(
+    client.history.at(-1).content,
+    "I will send this to Alex.\nSent.",
+  );
 });
 
 test("words that came with a refused draft are not lost", async () => {

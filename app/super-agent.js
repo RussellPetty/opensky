@@ -48,21 +48,32 @@ function failure(status, body) {
   return Error("Your Super Agent couldn’t answer. Try again.");
 }
 
-// Whether the agent is asking rather than telling. A question mark in a web
-// address or in quotes is not a question, and neither links nor emphasis change
-// the words around them.
+// Whether the agent is asking rather than telling: a question mark that ends a
+// sentence, whatever closes after it. One inside a web address goes on, and one
+// in quotes of its own comes right after the opening quote.
+const closing = "[\\s)\\]}\"'”’»*_`~.!]*";
+const asking = new RegExp("[^\\s\"'“‘«`(\\[][?؟]" + closing + "(?:\\s|$)");
+const greek = new RegExp("[;\u037e]" + closing + "(?:\\s|$)");
 function asksSomething(said) {
-  const words = said
-    .replace(/\[([^\]]*)\]\([^)\s]*\)/g, "$1")
-    .replace(/\b(?:https?:\/\/|www\.)\S*[^\s?？؟!.,;:)\]"'”’]/gi, "")
-    .replace(/["“”'‘’«»`][?？؟]["“”'‘’«»`]/g, "")
-    .replace(/[*_`~]/g, "");
+  const words = said.replace(/\]\([^)\s]*\)/g, "").replace(/[*_`~[\]]/g, "");
   return (
-    /[?？؟՞፧⁇⸮]/.test(words) ||
-    // Greek asks with what looks like a semicolon.
-    /\p{Script=Greek}\p{M}*[;\u037e]/u.test(words) ||
+    asking.test(said) ||
+    /[^"“”'‘’«»「『`][？՞፧]/.test(said) ||
+    // Greek asks with what looks like a semicolon, and has another for that.
+    (/\p{Script=Greek}/u.test(said) && greek.test(said)) ||
     /\bplease\s+confirm\b/i.test(words)
   );
+}
+// What was said along the way and at the end, without saying a line twice.
+function together(pieces) {
+  const lines = pieces.map((piece) => piece.split("\n"));
+  return lines
+    .map((own, i) => {
+      const later = new Set(lines.slice(i + 1).flat());
+      return own.filter((line) => !line.trim() || !later.has(line)).join("\n");
+    })
+    .filter((piece) => piece.trim())
+    .join("\n");
 }
 // Too much to send again in full: how it began and how it ended.
 const shorter = (text) =>
@@ -164,6 +175,7 @@ class SuperAgent {
       // a highlight. It may be a question, so it is put to the person with the
       // next thing that does.
       let open = [];
+      const told = [];
       // Once part of something explained is held back, the rest of the request
       // is asked about too. The first `read` entries have been shown already.
       let partly = false;
@@ -231,16 +243,13 @@ class SuperAgent {
         if (!message.tool_calls?.length || asksSomething(said)) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           // Anything said along the way that has not been shown yet.
-          const told = open.slice(read);
-          const full = [...told, said]
-            .filter((words, i, all) =>
-              all.slice(i + 1).every((later) => !later.includes(words)),
-            )
-            .join("\n");
+          // Shown is what has not been read yet. Remembered is all of it.
+          const full = together([...open.slice(read), said]);
+          const whole = together([...told, said]);
           this.history = [
             ...this.history,
             { role: "user", content: text },
-            { role: "assistant", content: shorter(full) },
+            { role: "assistant", content: shorter(whole) },
           ].slice(-8);
           this.done(full);
           return;
@@ -270,7 +279,10 @@ class SuperAgent {
         const acts = steps.some(
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );
-        if (said) open.push(said);
+        if (said) {
+          open.push(said);
+          told.push(said);
+        }
         const result = await this.act(
           steps,
           false,
