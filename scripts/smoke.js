@@ -35,6 +35,7 @@ const server = mock({
 const opened = [];
 // Everything the app sends to the desktop on Linux, in order.
 const sentKeys = [];
+let front = "";
 if (process.platform === "linux") {
   const child = require("node:child_process");
   const { promisify } = require("node:util");
@@ -49,6 +50,9 @@ if (process.platform === "linux") {
   };
   child.execFile[promisify.custom] = (file, args, ...rest) => {
     note(file, args);
+    // Another window in front, as the window manager would report it.
+    if (front && file === "xdotool" && args?.[0] === "getactivewindow")
+      return Promise.resolve({ stdout: front, stderr: "" });
     return original[promisify.custom](file, args, ...rest);
   };
 }
@@ -400,6 +404,22 @@ if (process.platform === "linux") {
       await wait(1700);
       assert.deepEqual(sentKeys, []);
       console.log("Taking over stopped the rest of the batch");
+      // Another window came up while it was thinking: look again, do not act.
+      front = "41";
+      server.state.delay = 600;
+      server.state.script.push(
+        { steps: [{ action: "press", text: "enter" }] },
+        "Looked again.",
+      );
+      count = chats();
+      await run(bar, 'input.value="Go on"; $("command").requestSubmit()');
+      for (let i = 0; chats() === count && i < 100; i++) await wait(50);
+      front = "42";
+      await until(bar, '$("answer").textContent==="Looked again."');
+      assert.deepEqual(sentKeys, []);
+      front = "";
+      server.state.delay = 0;
+      console.log("A window that came to the front was looked at first");
     }
     const askFirst = (on) =>
       run(

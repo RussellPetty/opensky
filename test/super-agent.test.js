@@ -626,14 +626,22 @@ test("what the agent said along the way is part of the answer", async () => {
   assert.equal(client.history.at(-1).content, full);
 });
 
-test("a question mark in a web address is not a question", async () => {
-  const reply = act([{ action: "press", text: "enter" }]);
-  const body = await reply.json();
-  body.choices[0].message.content =
-    "I’ll open https://example.org/search?q=notes now.";
-  const { client, events } = setup([Response.json(body), answer("Opened.")]);
-  await client.ask("open my notes");
-  assert.ok(events.some(([kind]) => kind === "act"));
+test("a question mark in an address or in quotes is not a question", async () => {
+  for (const said of [
+    "I’ll open https://example.org/search?q=notes now.",
+    "I’ll open www.example.org/search?q=notes now.",
+    "I’ll append a “?” to the title.",
+  ]) {
+    const reply = act([{ action: "press", text: "enter" }]);
+    const body = await reply.json();
+    body.choices[0].message.content = said;
+    const { client, events } = setup([Response.json(body), answer("Done.")]);
+    await client.ask("go on");
+    assert.ok(
+      events.some(([kind]) => kind === "act"),
+      said,
+    );
+  }
 });
 
 test("a reply that asks something is a question, whatever came with it", async () => {
@@ -642,6 +650,11 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Please confirm before I send this.",
     "Please **confirm** before I send this.",
     "Please\nconfirm before I send this.",
+    "Should I publish [the draft](https://example.org/draft)?",
+    "Please [confirm](https://example.org/draft) before I publish.",
+    "Publish https://example.org/draft?",
+    "Να το στείλω;",
+    "Ուղարկե՞մ։",
   ]) {
     const reply = Response.json({
       choices: [

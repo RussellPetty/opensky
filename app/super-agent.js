@@ -48,12 +48,27 @@ function failure(status, body) {
   return Error("Your Super Agent couldn’t answer. Try again.");
 }
 
-// Whether the agent is asking rather than telling. A question mark inside a web
-// address is not a question, and emphasis does not change the words.
+// Whether the agent is asking rather than telling. A question mark in a web
+// address or in quotes is not a question, and neither links nor emphasis change
+// the words around them.
 function asksSomething(said) {
-  const words = said.replace(/\bhttps?:\/\/\S+/gi, "").replace(/[*_`~]/g, "");
-  return /[?？؟]/.test(words) || /\bplease\s+confirm\b/i.test(words);
+  const words = said
+    .replace(/\[([^\]]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/\b(?:https?:\/\/|www\.)\S*[^\s?？؟!.,;:)\]"'”’]/gi, "")
+    .replace(/["“”'‘’«»`][?？؟]["“”'‘’«»`]/g, "")
+    .replace(/[*_`~]/g, "");
+  return (
+    /[?？؟՞፧⁇⸮]/.test(words) ||
+    // Greek asks with what looks like a semicolon.
+    /\p{Script=Greek}\p{M}*[;\u037e]/u.test(words) ||
+    /\bplease\s+confirm\b/i.test(words)
+  );
 }
+// Too much to send again in full: how it began and how it ended.
+const shorter = (text) =>
+  text.length <= 4000
+    ? text
+    : text.slice(0, 1990) + "\n[…]\n" + text.slice(-1990);
 
 class SuperAgent {
   // Speech is transcribed by Viato at this rate.
@@ -216,16 +231,16 @@ class SuperAgent {
         if (!message.tool_calls?.length || asksSomething(said)) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           // Anything said along the way that has not been shown yet.
-          const full = [
-            ...new Set([
-              ...open.slice(read).filter((words) => words !== said),
-              said,
-            ]),
-          ].join("\n");
+          const told = open.slice(read);
+          const full = [...told, said]
+            .filter((words, i, all) =>
+              all.slice(i + 1).every((later) => !later.includes(words)),
+            )
+            .join("\n");
           this.history = [
             ...this.history,
             { role: "user", content: text },
-            { role: "assistant", content: full.slice(-4000) },
+            { role: "assistant", content: shorter(full) },
           ].slice(-8);
           this.done(full);
           return;
@@ -251,8 +266,7 @@ class SuperAgent {
           throw Error("Unsupported tool request.");
         }
         const steps = validate(requireTargets(fromPixels(wanted, size)));
-        // A reply that explains itself and acts at once is asking, not telling.
-        // The person decides, whatever their approval setting.
+        // Someone who approves each action also reads what was said about it.
         const acts = steps.some(
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );

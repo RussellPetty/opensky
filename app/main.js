@@ -528,6 +528,8 @@ function finish(message) {
     idleTimer = setTimeout(() => {
       live?.close();
       live = null;
+      // The conversation is over, so no question from it stays on screen.
+      if (!busy) status("");
     }, 600000);
   }
 }
@@ -699,10 +701,14 @@ listen("approval", BAR, (_, id, ok) => settleApproval(id, ok === true));
 let seenWindow = null;
 // What is in front: the window, or on a Mac the app. Throws when there is no
 // answer: input is then not sent anywhere.
-async function frontWindow() {
+async function frontWindow(check) {
   // There is briefly no front window while one hands over to another.
   for (let attempt = 0; attempt < 4; attempt++) {
-    if (attempt) await delay(80);
+    // Whoever is waiting for it still notices the person taking over.
+    for (let i = 0; attempt && i < 2; i++) {
+      await delay(40);
+      await check?.();
+    }
     const id = await frontWindowNow();
     if (id) return id;
   }
@@ -907,12 +913,26 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       },
       token,
     );
+  const mode = pointerMode(config.pointerMode);
+  // Where the pointer was left. Unknown until the first step is prepared.
+  let last = null;
+  const check = async () => {
+    const current = await cursor();
+    if (token !== epoch) throw Error("Cancelled");
+    if (
+      (last && movedDuringAction(mode, last, current)) ||
+      ownFocus() ||
+      typing()
+    )
+      throw takeover();
+    return current;
+  };
   // Input goes to the window in the screenshot or nowhere. If another one has
   // come to the front, the agent is told to look again.
   let expected = origin;
   const moved = async () => {
     if (!expected) return false;
-    return (await frontWindow()) !== expected;
+    return (await frontWindow(check)) !== expected;
   };
   // The agent is told to look again. A spoken command has nobody to tell but
   // the person.
@@ -943,10 +963,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const stoppedEarly =
     "Stopped partway: a different window came to the front. Look at the new screen before continuing.";
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
-  const mode = pointerMode(config.pointerMode);
   // After an approval the pointer was put back; moving it since is taking over.
-  let last = restored || (await cursor()),
-    result = "";
+  last = restored || (await cursor());
+  let result = "";
   if (token !== epoch) throw Error("Cancelled");
   // A spoken "click" means the spot where the pointer was at the time.
   if (
@@ -960,13 +979,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       throw takeover("Paused · The pointer moved. Say it again.");
     last = spoken.pointer;
   }
-  const check = async () => {
-    const current = await cursor();
-    if (token !== epoch) throw Error("Cancelled");
-    if (movedDuringAction(mode, last, current) || ownFocus() || typing())
-      throw takeover();
-    return current;
-  };
   // The system moves the pointer a moment after it is asked to. Until then it
   // may still be where it was; anywhere else is the person's hand.
   const arrive = async (from, exact = false) => {
@@ -991,7 +1003,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // A batch is for one window from start to finish. When a click or shortcut
   // leads to another one, the checks above stop and the agent looks again.
-  live?.begun();
   for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
@@ -1011,6 +1022,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       mark(s);
       continue;
     }
+    if (a !== "wait") live?.begun();
     if (a === "copy_region") {
       const data = await media("crop", s);
       await check();
@@ -1212,10 +1224,18 @@ function connect() {
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
       // Questions still work without it; acting needs an answer (see act).
-      const front = await frontWindow().catch(() => "unknown");
-      if (token !== epoch) return "";
-      seenWindow = front;
-      return media("frame");
+      // The picture counts for the window that was there before and after it.
+      const inFront = () => frontWindow().catch(() => "unknown");
+      let front = await inFront();
+      for (let attempt = 0; ; attempt++) {
+        if (token !== epoch) return "";
+        const picture = await media("frame");
+        const after = await inFront();
+        if (token !== epoch) return "";
+        seenWindow = after === front ? after : "changed";
+        if (after === front || attempt === 2) return picture;
+        front = after;
+      }
     },
     arm,
     heard,

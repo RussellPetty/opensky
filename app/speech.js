@@ -25,8 +25,8 @@ const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
 const LEAD = 14;
 const LATELY = 50;
-// The longest request: 30 seconds.
-const LONGEST = 1500;
+// The longest request: 30 seconds, and the quiet around it.
+const LONGEST = 1500 + LEAD + PAUSE;
 // Speaking always cancels what is under way, at once. But until the request has
 // led to anything, it is not lost: what comes next is added to it, and all of
 // it is read again as one. So a breath in the middle of a sentence, a cough or
@@ -92,8 +92,7 @@ class Speech {
         const prefix = this.parts;
         const said = this.said;
         this.start();
-        if (said && said.length + prefix.length + PAUSE > LONGEST)
-          return this.refuse();
+        if (said && said.length + prefix.length > 1500) return this.refuse();
         this.parts = said ? [...said, ...prefix] : prefix;
         this.resumed = !!said;
         this.active = true;
