@@ -192,6 +192,8 @@ class SuperAgent {
         if (resumed) this.shortcuts.reset();
         const step = !resumed && this.shortcuts.match(text, this.language);
         if (step) {
+          // A command of its own is never passed on to the agent afterwards.
+          job.text = "";
           const result = await this.act(validate([step]), true, "", heard);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);

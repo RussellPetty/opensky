@@ -1095,6 +1095,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       if (!localOnly && drawnAt > Date.now()) await rest(drawnAt - Date.now());
       // The bar had the keyboard when this was asked for: out of the picture now.
       if (visibility.park()) await delay(55);
+      if (token !== epoch) throw Error("Cancelled");
       const data = await during(media("crop", s));
       await check();
       if (await moved()) return switched(stoppedEarly);
