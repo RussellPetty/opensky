@@ -330,7 +330,8 @@ function validate(steps) {
   return steps;
 }
 // Whether a shortcut stays where it was pressed, so that more input may follow
-// straight away. Only plain keys and text editing do. Anything else may call
+// straight away. Only plain keys, select all, copy, cut,
+// paste, undo and moving the cursor do: they mean the same in every app. Anything else may call
 // up a search box, a dialog or another window, and that can take a moment.
 function staysPut(value, platform = process.platform) {
   const keys = value
@@ -346,11 +347,22 @@ function staysPut(value, platform = process.platform) {
     platform === "darwin" ? ["primary", "meta"] : ["primary", "ctrl"];
   if (!held.every((name) => main.includes(name))) return false;
   const moves = ["left", "right", "up", "down", "home", "end"];
-  return (
-    moves.includes(key) || (shift ? key === "z" : /^[acvxzybiu]$/.test(key))
-  );
+  return moves.includes(key) || (shift ? key === "z" : /^[acvxz]$/.test(key));
 }
+// Whether a later Enter may start something: after the system's own search box
+// or menu, not after a shortcut inside an app.
+const callsUp = (value) => {
+  const keys = value
+    .toLowerCase()
+    .split("+")
+    .map((key) => key.trim());
+  return (
+    keys.some((key) => ["meta", "alt"].includes(key)) ||
+    (keys.length > 1 && ["space", "escape"].includes(keys.at(-1)))
+  );
+};
 module.exports = {
+  callsUp,
   staysPut,
   local,
   LocalCommands,

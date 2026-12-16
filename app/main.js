@@ -35,6 +35,7 @@ const {
   programs,
   validate,
   staysPut,
+  callsUp,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -935,7 +936,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const starts = (step) => {
     if (token !== epoch) throw Error("Cancelled");
     if (step.action !== "press") return false;
-    if (!staysPut(step.text)) return (calledUp = true);
+    if (!staysPut(step.text)) {
+      calledUp = callsUp(step.text);
+      return true;
+    }
     const key = step.text.trim().toLowerCase();
     const picked = calledUp && key === "enter";
     if (picked || key === "escape") calledUp = false;
