@@ -1222,7 +1222,7 @@ listen("closePanel", PANEL, () => {
 });
 listen("resize", BAR, (_, h) => {
   if (bar.isDestroyed() || typeof h !== "number" || !Number.isFinite(h)) return;
-  const height = Math.max(82, Math.min(560, Math.ceil(h)));
+  const height = Math.max(82, Math.min(680, Math.ceil(h)));
   const bounds = bar.getBounds();
   const area = screen.getDisplayMatching(bounds).workArea;
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));

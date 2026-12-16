@@ -333,7 +333,7 @@ const opened = [];
     await run(bar, 'input.value="Draft a reply"; $("command").requestSubmit()');
     await until(
       bar,
-      `!$("approve").hidden && ${visible("approveWarning")} && ${visible("approveYes")} && ${visible("approveNo")}`,
+      `!$("approve").hidden && ${visible("stop")} && ${visible("approveWarning")} && ${visible("approveYes")} && ${visible("approveNo")}`,
     );
     assert.equal(await run(bar, '$("approveYes").disabled'), true);
     await run(bar, '$("approveSaid").scrollTop = 1e6');
