@@ -37,7 +37,7 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
-    // Blocks since the last sound.
+    // Blocks since anything was last said.
     this.silence = Infinity;
     this.reset();
   }
@@ -77,7 +77,7 @@ class Speech {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
     const loud = isLoud(data);
-    this.silence = loud ? 0 : this.silence + 1;
+    this.silence = loud && this.active ? 0 : this.silence + 1;
     // What is left of a sentence that was called off or was too long.
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;

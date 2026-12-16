@@ -62,7 +62,7 @@ function asksSomething(said) {
       "$1X",
     )
     .replace(/\]\([^)\s]*\)/g, "")
-    .replace(/[*_]+[?？][*_]+/g, "X")
+    .replace(/(^|\s)[*_]+[?？][*_]+/g, "$1X")
     .replace(/[*_~[\]]/g, "");
   // What follows is the end, a new sentence, or the answers to pick from.
   const ends =
@@ -132,7 +132,7 @@ class SuperAgent {
     this.speech.watch = () => this.arm();
     this.speech.tooLong = () =>
       this.paused?.(
-        "That took longer than 30 seconds. Say it again in one go.",
+        "That was longer than 30 seconds. Make it shorter, or type it.",
       );
   }
   headers(extra) {

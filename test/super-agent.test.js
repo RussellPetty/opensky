@@ -575,6 +575,20 @@ test("taking over while it acts lets go of the rest of the sentence", async () =
   assert.equal(log.heard.length, 1);
 });
 
+test("a short noise is no sentence to wait out", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(1);
+  quiet(3);
+  client.interrupt(); // a typed request
+  client.ask("type hello");
+  await tick();
+  const { turn } = client;
+  quiet(20);
+  loud(10); // "wait, stop"
+  assert.ok(turn.signal.aborted);
+  assert.equal(log.heard.length, 0);
+});
+
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);
@@ -738,6 +752,7 @@ test("a reply that asks something is a question, whatever came with it", async (
   for (const said of [
     "This sends the email to Sam. Shall I?",
     "Please confirm before I send this.",
+    "Your draft is ready. **Send it to _everyone_?**",
     "Please **confirm** before I send this.",
     "Please\nconfirm before I send this.",
     "Should I publish [the draft](https://example.org/draft)?",

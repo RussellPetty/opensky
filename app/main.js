@@ -645,14 +645,19 @@ function capture(kind, arg, patience) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
     const late = () => {
-      // Once it is being recorded, it takes as long as was asked for.
-      if (requests.get(id)?.started) timer = setTimeout(late, 30000);
-      else requests.get(id)?.settle(null, notOpened, "", true);
-      if (requests.has(id)) requests.get(id).started = false;
+      const request = requests.get(id);
+      if (!request) return;
+      // Once it has been recorded it takes as long as it takes, up to a point,
+      // and is never recorded a second time.
+      if (request.started && !request.extended) {
+        request.extended = true;
+        timer = setTimeout(late, 60000);
+      } else request.settle(null, notOpened, "", !request.started);
     };
     let timer = setTimeout(late, patience);
     requests.set(id, {
       kind,
+      patience,
       settle: (value, error, action, late = false) => {
         clearTimeout(timer);
         requests.delete(id);
@@ -1144,6 +1149,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         await rest(120);
         if ((await frontWindowNow()) !== before) break;
       }
+      drawnAt = Date.now() + 600;
       const next = steps[steps.indexOf(s) + 1];
       if (next && next.action !== "open") return lookAgain;
       await rest(220);
@@ -1263,9 +1269,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     // takes a moment, and nothing may go to the one before it meanwhile.
     if (
       a.includes("click") ||
+      // Every shortcut: cut, copy and paste take a moment as well.
       (a === "press" &&
-        // A pasted file or picture can open a preview of its own.
-        (!staysPut(s.text, process.platform) || /\+\s*v$/i.test(s.text))) ||
+        (!staysPut(s.text, process.platform) ||
+          /(?:primary|ctrl|meta|alt)\s*\+/i.test(s.text))) ||
       // One character on its own is often a shortcut too.
       (a === "type" && [...s.text].length === 1)
     )
@@ -1643,15 +1650,21 @@ else
         try {
           // The list of screens can fail to come. Until this is answered no
           // other try can start, so it is given up in time for one.
+          const patience = Math.max(
+            5000,
+            ...wanted.map((id) => requests.get(id)?.patience ?? 0),
+          );
           let timer;
           const sources = await Promise.race([
             desktopCapturer.getSources({
               types: ["screen"],
               // Never the same twice in a row: Electron answers equal questions
               // together, so a second try would wait for the first.
-              thumbnailSize: { width: ++listed % 2, height: 0 },
+              thumbnailSize: { width: ++listed % 1000, height: 0 },
             }),
-            new Promise((resolve) => (timer = setTimeout(resolve, 4000))),
+            new Promise(
+              (resolve) => (timer = setTimeout(resolve, patience - 1000)),
+            ),
           ]).finally(() => clearTimeout(timer));
           if (!sources) {
             for (const id of wanted)
