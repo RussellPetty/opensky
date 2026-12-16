@@ -350,7 +350,7 @@ if (process.platform === "linux") {
     await run(bar, 'input.value="Fill it in"; $("command").requestSubmit()');
     await until(
       bar,
-      '!$("approve").hidden || $("answer").textContent==="Filled in."',
+      '!$("approve").hidden || $("answer").textContent.endsWith("Filled in.")',
     );
     assert.equal(await run(bar, '$("approve").hidden'), true);
     assert.equal(chats() - count, 2);
@@ -372,6 +372,35 @@ if (process.platform === "linux") {
     assert.equal(chats() - count, 1);
     assert.deepEqual(sentKeys, []);
     console.log("A question waited for the answer");
+    // Taking over in the middle of a batch stops what is left of it.
+    if (process.platform === "linux") {
+      const pointer = (x) =>
+        require("node:child_process").execFileSync("xdotool", [
+          "mousemove",
+          String(x),
+          "500",
+        ]);
+      pointer(300);
+      server.state.script.push({
+        steps: [
+          ...Array(4).fill({ action: "wait" }),
+          { action: "press", text: "enter" },
+        ],
+      });
+      await run(
+        bar,
+        'input.value="Wait, then go"; $("command").requestSubmit()',
+      );
+      await until(bar, '/wait/.test($("answer").textContent)');
+      await wait(300);
+      pointer(600);
+      await wait(60);
+      pointer(300); // back again: it was still the person's hand
+      await until(bar, '$("answer").textContent.includes("took control")');
+      await wait(1700);
+      assert.deepEqual(sentKeys, []);
+      console.log("Taking over stopped the rest of the batch");
+    }
     const askFirst = (on) =>
       run(
         panel,

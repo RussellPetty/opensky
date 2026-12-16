@@ -48,6 +48,13 @@ function failure(status, body) {
   return Error("Your Super Agent couldn’t answer. Try again.");
 }
 
+// Whether the agent is asking rather than telling. A question mark inside a web
+// address is not a question, and emphasis does not change the words.
+function asksSomething(said) {
+  const words = said.replace(/\bhttps?:\/\/\S+/gi, "").replace(/[*_`~]/g, "");
+  return /[?？؟]/.test(words) || /\bplease\s+confirm\b/i.test(words);
+}
+
 class SuperAgent {
   // Speech is transcribed by Viato at this rate.
   static rate = 16000;
@@ -126,7 +133,6 @@ class SuperAgent {
         if (resumed) this.shortcuts.reset();
         const step = !resumed && this.shortcuts.match(text, this.language);
         if (step) {
-          this.speech.settle();
           const result = await this.act(validate([step]), true, "", heard);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);
@@ -207,15 +213,14 @@ class SuperAgent {
         } else if (message.content != null) throw Error("Unsupported reply.");
         // A question is put to the person, and what it was about waits for the
         // answer. That is how the agent asks before sending, buying or deleting.
-        if (
-          !message.tool_calls?.length ||
-          /[?？؟]|\bplease confirm\b/i.test(said)
-        ) {
+        if (!message.tool_calls?.length || asksSomething(said)) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           // Anything said along the way that has not been shown yet.
           const full = [
-            ...open.slice(read).filter((words) => words !== said),
-            said,
+            ...new Set([
+              ...open.slice(read).filter((words) => words !== said),
+              said,
+            ]),
           ].join("\n");
           this.history = [
             ...this.history,
@@ -252,7 +257,6 @@ class SuperAgent {
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );
         if (said) open.push(said);
-        this.speech.settle();
         const result = await this.act(
           steps,
           false,
@@ -260,13 +264,15 @@ class SuperAgent {
         );
         // Refused before anything was shown or done, so nothing counts as read.
         const refused = result === onePiece;
-        if (acts && !refused) read = open.length;
+        // Only an approval puts the words in front of the person on the way.
+        const shown = acts && this.confirms?.() === true;
+        if (shown && !refused) read = open.length;
         const unfinished =
           refused ||
           String(result).includes(lookAgain) ||
           /^(?:Not done|Stopped partway):/.test(result);
         if (acts && unfinished && open.length) partly = true;
-        if (acts && !partly) {
+        if (shown && !partly) {
           open = [];
           read = 0;
         }
@@ -310,14 +316,12 @@ class SuperAgent {
   }
   interrupt() {
     this.turn?.abort();
-    this.speech.reset();
+    this.speech.drop();
     this.cancel();
   }
-  // The person took over, perhaps while still speaking.
-  takeover() {
-    this.turn?.abort();
-    this.speech.hush();
-    this.cancel();
+  // Something is really being done now: what is said next is a new request.
+  begun() {
+    this.speech.settle();
   }
   close() {
     this.turn?.abort();

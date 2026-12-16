@@ -268,10 +268,12 @@ function capture() {
   if (opening) return opening;
   const mine = shown;
   opening = (async () => {
-    const s = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: 24 },
-      audio: false,
-    });
+    const s = await navigator.mediaDevices
+      .getDisplayMedia({ video: { frameRate: 24 }, audio: false })
+      // The app knows what to say about it.
+      .catch(() => {
+        throw Error("refused");
+      });
     const stale = () => {
       if (mine === shown) return false;
       s.getTracks().forEach((t) => t.stop());

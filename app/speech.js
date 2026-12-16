@@ -54,8 +54,10 @@ class Speech {
     this.resumed = false;
     this.full = false;
   }
-  // Called off in the middle of a sentence: the rest of it is not a new request.
-  hush() {
+  // Called off. In the middle of a sentence the rest of it is not a new request,
+  // so it is ignored until there has been a second of quiet.
+  drop() {
+    if (this.full) return;
     const talking = this.active;
     this.reset();
     this.full = talking;
@@ -104,8 +106,8 @@ class Speech {
       // is still acquired at submission so a resumed sentence gets a fresh view.
       if (this.quiet === PAUSE - 7) this.prepare?.();
       const full = this.parts.length >= LONGEST;
-      // What was added must be heard to its end: it may take the rest back.
-      if (full && this.resumed && this.quiet < PAUSE) return this.refuse();
+      // It must be heard to its end: the last words may change all of it.
+      if (full && this.quiet < PAUSE) return this.refuse();
       if (this.quiet >= PAUSE || full) {
         const { parts, resumed } = this;
         this.reset();

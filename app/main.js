@@ -440,7 +440,7 @@ async function letGo(token) {
 }
 // The person took over. Voice stays on, so they can simply say the next thing.
 function pause(message) {
-  if (live) live.takeover();
+  if (live) live.interrupt();
   else cancel();
   finish(message);
 }
@@ -528,7 +528,7 @@ function finish(message) {
     idleTimer = setTimeout(() => {
       live?.close();
       live = null;
-    }, 90000);
+    }, 600000);
   }
 }
 // Only monitor physical input while a model is deciding what to do.
@@ -564,6 +564,11 @@ const isWebm = (data) => {
 listen("result", BAR, (_, id, value, error) => {
   const request = Number.isInteger(id) && requests.get(id);
   if (!request) return;
+  if (value == null && error === "refused" && !request.trouble)
+    Object.assign(request, {
+      trouble: screenProblem(process.platform, 0),
+      action: "screen",
+    });
   if (value == null)
     return request.settle(
       null,
@@ -848,6 +853,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         },
         token,
       );
+    live?.begun();
     write({ ...config, fast });
     publish();
     return fast
@@ -910,7 +916,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // The agent is told to look again. A spoken command has nobody to tell but
   // the person.
-  const switched = (message) => {
+  const switched = async (message) => {
+    // Taking over comes before everything else.
+    await check();
     if (token !== epoch) throw Error("Cancelled");
     if (localOnly)
       throw takeover("Paused · A different window came to the front");
@@ -918,6 +926,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // Never act with one of our own windows in front.
   await release(token);
+  // Waiting between steps, the person can take over like at any other time.
+  const rest = async (ms) => {
+    const step = driver.hypr ? 140 : 40;
+    for (let left = ms; left > 0; left -= step) {
+      await delay(Math.min(step, left));
+      await check();
+    }
+  };
   if (token !== epoch) throw Error("Cancelled");
   // Only opening apps needs no particular window to be in front.
   if (planned.some((s) => s.action !== "open") && (await moved()))
@@ -975,6 +991,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // A batch is for one window from start to finish. When a click or shortcut
   // leads to another one, the checks above stop and the agent looks again.
+  live?.begun();
   for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
@@ -1025,11 +1042,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     if (a === "open") {
       if (!localOnly) await check();
       await openProgram(s.text);
-      if (!localOnly) await delay(220);
+      if (!localOnly) await rest(220);
       continue;
     }
     if (a === "wait") {
-      await delay(400);
+      await rest(400);
       continue;
     }
     if (mac && !systemPreferences.isTrustedAccessibilityClient(false))
@@ -1130,7 +1147,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         }
       }
     }
-    if (!localOnly) await delay(config.slow ? 250 : 55);
+    if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
 }
@@ -1202,6 +1219,7 @@ function connect() {
     },
     arm,
     heard,
+    confirms: () => !!config.confirm,
   }));
 }
 function fail(e) {

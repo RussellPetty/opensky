@@ -28,7 +28,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## Built-in commands
 
-Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If there is a pause or another sound before it runs, it goes to the agent instead.
+Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If you say more, or there is another sound, before it runs, it goes to the agent instead.
 
 | Command                                               | What happens                              |
 | ----------------------------------------------------- | ----------------------------------------- |
@@ -50,7 +50,7 @@ Short commands work in many languages. Pick yours in **Settings → Preferences 
 
 The app is free. A request uses your Super Agent's tokens at the same per-token rates as its messages, and a typical step (one screenshot in, one action out) costs a small fraction of a token. Small amounts add up in the background and appear on your Viato usage as one “Super Agent desktop use” line at a time. Your balance is shown in the bar and under **Settings → Account**, with a link to add more.
 
-**Fast mode** answers about twice as fast and uses tokens at twice the rate, the same as Fast mode for your Super Agent in Viato. Type or say “go faster” to turn it on and “normal speed” to turn it off, or use **Settings → Preferences**. When you say it out loud the app asks you to confirm first, because it changes what requests cost.
+**Fast mode** answers about twice as fast and uses tokens at twice the rate, the same as Fast mode for your Super Agent in Viato. Type or say “go faster” to turn it on and “normal speed” to turn it off, or use **Settings → Preferences**. When you turn it on out loud the app asks you to confirm first, because it changes what requests cost.
 
 ## Settings
 

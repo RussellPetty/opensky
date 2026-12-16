@@ -398,8 +398,8 @@ const onePiece =
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
 // Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
-// message in many apps. No key makes a new line everywhere, so the person is
-// always asked before text with line breaks is typed. A tab would move on to
+// message in many apps. No key makes a new line everywhere, so
+// someone who wants to approve each action is shown such a text whole. A tab would move on to
 // the next control, so it becomes spaces.
 const typedLines = (text) =>
   text

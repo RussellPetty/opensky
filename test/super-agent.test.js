@@ -325,6 +325,7 @@ function talk(replies = [], overrides = {}) {
       frame: async () => frame,
       act: async (steps, local) => {
         log.events.push([local ? "local" : "agent", steps[0].action]);
+        client.begun();
         return "Done";
       },
       ...overrides,
@@ -456,25 +457,22 @@ test("stopping or typing lets go of what was said", async () => {
   assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 14);
 });
 
-test("past 30 seconds the rest is not mistaken for a new request", async () => {
+test("past 30 seconds nothing runs, and the rest is not a new request", async () => {
   const { log, loud, quiet, tick } = talk();
-  loud(1500);
+  loud(1600);
   await tick();
-  loud(100);
-  await tick();
-  assert.equal(log.heard.length, 1);
+  assert.equal(log.heard.length, 0);
   assert.match(log.events[0][1], /longer than 30 seconds/);
-  loud(200);
   quiet(30);
   loud(20); // "press Enter"
   quiet(40);
   await tick();
-  assert.equal(log.heard.length, 1);
+  assert.equal(log.heard.length, 0);
   quiet(50);
   loud(20);
   quiet(20);
   await tick();
-  assert.equal(log.heard.length, 2);
+  assert.equal(log.heard.length, 1);
 });
 
 test("typing is watched for while more is being said", async () => {
@@ -503,20 +501,21 @@ test("a request whose added part is cut off is refused", async () => {
   assert.match(log.events[0][1], /longer than 30 seconds/);
 });
 
-test("after a refusal, speaking still stops a typed request", async () => {
+test("what is left of a sentence does not cancel a typed request", async () => {
   const { client, log, loud, quiet, tick } = talk();
-  loud(1500);
-  await tick();
-  loud(10);
-  assert.match(log.events[0][1], /longer than 30 seconds/);
-  client.interrupt(); // what sending a typed request does first
+  loud(20);
+  client.interrupt(); // the click on Send
+  client.interrupt(); // and the request itself
   client.ask("type hello");
   await tick();
-  assert.equal(log.chats.length, 1);
-  const turn = client.turn;
-  quiet(10);
-  loud(10);
+  const { turn } = client;
+  loud(20); // still the same sentence
+  quiet(20);
+  assert.equal(turn.signal.aborted, false);
+  quiet(50);
+  loud(10); // something new
   assert.ok(turn.signal.aborted);
+  assert.equal(log.heard.length, 0);
 });
 
 test("taking over in the middle of a sentence lets go of all of it", async () => {
@@ -525,7 +524,7 @@ test("taking over in the middle of a sentence lets go of all of it", async () =>
   quiet(20);
   await tick();
   loud(20); // "do not"
-  client.takeover(); // a key was pressed
+  client.interrupt(); // a key was pressed
   loud(20); // "press Enter"
   quiet(20);
   await tick();
@@ -571,7 +570,7 @@ test("what was heard during a request is gone once it is answered", async () => 
 test("a soft first word after taking over is kept", async () => {
   const { client, log, loud, quiet, tick } = talk();
   loud(20);
-  client.takeover();
+  client.interrupt();
   quiet(50); // the last of these may be a soft "don't"
   loud(20); // "press Enter"
   quiet(20);
@@ -579,10 +578,70 @@ test("a soft first word after taking over is kept", async () => {
   assert.equal(log.heard[0].blocks, 14 + 16 + 15);
 });
 
+test("speaking while an approval is open adds to the request", async () => {
+  const { log, loud, quiet, tick } = talk(
+    [act([{ action: "press", text: "tab" }])],
+    { act: () => new Promise(() => {}) },
+  );
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard[0].say("Write to Alex");
+  await tick();
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.ok(log.heard[1].blocks >= log.heard[0].blocks + 35);
+});
+
+test("what the agent said along the way is part of the answer", async () => {
+  const said = (content) =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "desktop",
+                  arguments: '{"steps":[{"action":"scroll","dy":50}]}',
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  const { client, events } = setup([
+    said("The earliest slot is Tuesday."),
+    said("The earliest slot is Tuesday."),
+    answer("Shall I book it?"),
+  ]);
+  await client.ask("find a slot");
+  const full = "The earliest slot is Tuesday.\nShall I book it?";
+  assert.deepEqual(events.at(-1), ["done", full]);
+  assert.equal(client.history.at(-1).content, full);
+});
+
+test("a question mark in a web address is not a question", async () => {
+  const reply = act([{ action: "press", text: "enter" }]);
+  const body = await reply.json();
+  body.choices[0].message.content =
+    "I’ll open https://example.org/search?q=notes now.";
+  const { client, events } = setup([Response.json(body), answer("Opened.")]);
+  await client.ask("open my notes");
+  assert.ok(events.some(([kind]) => kind === "act"));
+});
+
 test("a reply that asks something is a question, whatever came with it", async () => {
   for (const said of [
     "This sends the email to Sam. Shall I?",
     "Please confirm before I send this.",
+    "Please **confirm** before I send this.",
+    "Please\nconfirm before I send this.",
   ]) {
     const reply = Response.json({
       choices: [
@@ -832,7 +891,10 @@ test("words that came with a highlight are put to the person before the next act
       reply("", enter),
       answer("Sent."),
     ],
-    { act: async (steps, localOnly, said) => (seen.push(said), "") },
+    {
+      confirms: () => true,
+      act: async (steps, localOnly, said) => (seen.push(said), ""),
+    },
   );
   await client.ask("send");
   assert.deepEqual(seen, ["", "This goes to everyone.", ""]);
@@ -898,6 +960,7 @@ test("a yes covers what ran; the rest of the same request is asked about again",
       answer("Sent."),
     ],
     {
+      confirms: () => true,
       act: async (steps, localOnly, said) => (seen.push(said), results.shift()),
     },
   );
