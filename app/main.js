@@ -361,6 +361,7 @@ function position(height) {
 // after setup, the setup window just hidden can still count as in front.
 function noteFront() {
   const front = driver.active?.();
+  previous = null;
   if (!front) return;
   const address = BigInt(require("koffi").address(front));
   const ours = BrowserWindow.getAllWindows().some((win) => {
@@ -466,6 +467,7 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
+  launching = false;
   submitted = 0;
   // A screenshot or recording still on its way is no longer wanted.
   for (const request of [...requests.values()])
@@ -767,6 +769,16 @@ async function approve(plan, token) {
   }
   return pointer;
 }
+// Steps that send keys or the pointer somewhere.
+const sends = (step) =>
+  ["move", "scroll", "press", "type"].includes(step.action) ||
+  step.action.includes("click");
+const chordOf = (step) => step.text.toLowerCase().replace(/\s/g, "");
+// Shortcuts that bring up the system's own search box, whatever is in front.
+const launcher = (step) =>
+  step.action === "press" &&
+  /^(?:meta|(?:meta|primary|alt|ctrl)\+space|meta\+[rs])$/.test(chordOf(step));
+let launching = false;
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
@@ -813,13 +825,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   }
   const planned = steps.filter(changes);
   let restored = null;
-  // Some Mac apps do not say which of their windows is in front. Without that
-  // the person has to look.
-  const unsure = !localOnly && String(seenWindow).endsWith(":?");
-  if (!localOnly && (config.confirm || said || unsure) && planned.length)
+  // Some Mac apps do not say which of their windows is in front, or that they
+  // have one. Without that the person has to look before anything is sent.
+  const unsure =
+    (!mac || systemPreferences.isTrustedAccessibilityClient(false)) &&
+    /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
+    planned.some((step) => sends(step) && !launcher(step));
+  if (unsure || (!localOnly && (config.confirm || said) && planned.length))
     restored = await approve(
       {
-        said: String(said || "").slice(0, 2000),
+        said: String(said || "").slice(-12000),
         steps: planned.map(describe),
         marks: planned
           .map((step, i) => ({ step, number: String(i + 1) }))
@@ -880,7 +895,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // The system moves the pointer a moment after it is asked to. Until then it
   // may still be where it was; anywhere else is the person's hand.
-  const arrive = async (from) => {
+  const arrive = async (from, origin = from) => {
     for (let i = 0; ; i++) {
       const at = await cursor();
       if (token !== epoch) throw Error("Cancelled");
@@ -892,39 +907,28 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       )
         throw takeover();
       if (i === 12) {
-        const stuck = at.x === from.x && at.y === from.y;
+        const stuck = [from, origin].some((p) => at.x === p.x && at.y === p.y);
         if (stuck || movedDuringAction(mode, last, at))
-          throw Error("The pointer didn’t move. Try again.");
+          throw takeover("Paused · The pointer didn’t move");
         return;
       }
       await delay(10);
     }
   };
   // A batch is for one window from start to finish. When a click or shortcut
-  // leads to another one, the checks above stop and the agent looks again. An
-  // app that was just started may take a moment to appear, and until then the
-  // old window is still in front: nothing more is sent before looking.
-  const sends = (step) =>
-    ["move", "scroll", "press", "type"].includes(step.action) ||
-    step.action.includes("click");
+  // leads to another one, the checks above stop and the agent looks again. A
+  // search box or an app that was just called up may take a moment to appear,
+  // and until then the old window is still in front: nothing more is sent
+  // before looking.
   const plan = validate(steps);
-  const startsApp = (index) => {
-    const { action, text = "" } = plan[index];
-    if (action === "open") return true;
-    const keys = (value) => value.toLowerCase().replace(/\s/g, "");
-    return (
-      action === "press" &&
-      keys(text) === "enter" &&
-      plan
-        .slice(0, index)
-        .some(
-          (s) =>
-            s.action === "press" &&
-            /^(?:meta|(?:meta|primary|alt|ctrl)\+space|meta\+[rs])$/.test(
-              keys(s.text),
-            ),
-        )
-    );
+  const starts = (step) => {
+    if (step.action === "open") return true;
+    if (launcher(step)) return (launching = true);
+    // The Enter that picks something in the search box starts it.
+    const picked =
+      launching && step.action === "press" && chordOf(step) === "enter";
+    if (picked) launching = false;
+    return picked;
   };
   const lookFirst =
     "Started it. The steps after that were not done: look at the new screen before continuing.";
@@ -1009,7 +1013,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         await driver.move(
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
-        await arrive(from);
+        await arrive(from, start);
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
@@ -1077,7 +1081,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
-    if (startsApp(index) && plan.slice(index + 1).some(sends)) return lookFirst;
+    if (starts(s) && plan.slice(index + 1).some(sends)) return lookFirst;
   }
   return result;
 }
@@ -1212,6 +1216,11 @@ listen("resize", BAR, (_, h) => {
     bar.setBounds({ ...bounds, y, width: 520, height });
 });
 listen("stop", BAR, () => stop());
+// A click on the bar is never an accident, even while the focus is on its way
+// back to another app.
+listen("touched", BAR, () => {
+  if (busy && !approval) pause("Paused");
+});
 listen("hide", BAR, () => {
   stop();
   bar.hide();

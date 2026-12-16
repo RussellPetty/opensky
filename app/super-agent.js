@@ -195,12 +195,16 @@ class SuperAgent {
         } else if (message.content != null) throw Error("Unsupported reply.");
         if (!message.tool_calls?.length) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
+          // Anything said along the way that has not been shown yet.
+          const full = [...open.filter((words) => words !== said), said].join(
+            "\n",
+          );
           this.history = [
             ...this.history,
             { role: "user", content: text },
-            { role: "assistant", content: said.slice(0, 4000) },
+            { role: "assistant", content: full.slice(0, 4000) },
           ].slice(-8);
-          this.done(said);
+          this.done(full);
           return;
         }
         // Check the whole reply before anything touches the desktop.

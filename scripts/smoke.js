@@ -159,11 +159,11 @@ const opened = [];
       // A busy app may take a few tries, as it would in frontWindow().
       for (let i = 1; i <= 20; i++) {
         const seen = front();
-        if (seen) {
+        if (allowed ? /:\d+$/.test(seen) : seen) {
           if (i > 1) console.log("Answered on try", i);
           return seen;
         }
-        console.log("No answer, code", require("../app/native").frontError);
+        console.log("Not yet:", seen, require("../app/native").frontError);
         await wait(500);
       }
       return "";
@@ -174,6 +174,7 @@ const opened = [];
     if (allowed) {
       const second = await look(letters[1]);
       console.log("Two windows of one app:", first, second);
+      assert.match(second, /^\d+:\d+$/);
       assert.equal(second.split(":")[0], first.split(":")[0]);
       assert.notEqual(second, first);
     }

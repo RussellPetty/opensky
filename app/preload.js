@@ -7,6 +7,7 @@ const channels = {
     send: [
       "resize",
       "stop",
+      "touched",
       "hide",
       "result",
       "audio",

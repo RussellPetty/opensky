@@ -208,6 +208,7 @@ async function beginVoice(automatic = false) {
     if (starting === mine) starting = null;
   }
 }
+addEventListener("pointerdown", () => viato.send("touched"));
 $("stop").onclick = () => viato.send("stop");
 document.onkeydown = (e) => {
   if (e.isComposing) return;

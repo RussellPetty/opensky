@@ -558,3 +558,30 @@ test("words that came with a highlight are put to the person before the next act
   await client.ask("send");
   assert.deepEqual(seen, ["", "Please confirm before I send this.", ""]);
 });
+
+test("an explanation given with a highlight is part of the final answer", async () => {
+  const box = Response.json({
+    choices: [
+      {
+        message: {
+          content: "The renewal is May 1.",
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: {
+                name: "desktop",
+                arguments: '{"steps":[{"action":"wait"}]}',
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { client, events } = setup([box, answer("Done.")], {
+    act: async () => "",
+  });
+  await client.ask("when is it?");
+  assert.match(JSON.stringify(events), /The renewal is May 1\.\\nDone\./);
+});
