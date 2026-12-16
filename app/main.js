@@ -844,6 +844,8 @@ async function approve(plan, token) {
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
+  // Said with the bar in front: it is meant for what is underneath.
+  if (ownFocus()) await release(epoch);
   away = !ownFocus();
   // Read together, and once: a window that answers later may be another one.
   const [pointer, window] = await Promise.all([
@@ -1734,6 +1736,8 @@ else
     visibility = new Visibility(bar, unseen ? shrink : null, () =>
       screen.getCursorScreenPoint(),
     );
+    // Back in sight as soon as the pointer has moved off its place.
+    if (unseen) setInterval(() => busy && visibility.back(), 400).unref();
     position(96);
     if (process.platform === "win32")
       setInterval(() => {

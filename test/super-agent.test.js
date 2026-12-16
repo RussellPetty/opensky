@@ -617,14 +617,20 @@ test("after a takeover in a noisy room, speech is heard again in time", async ()
   const { client, log, loud, quiet, tick } = talk();
   loud(20);
   client.interrupt();
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 8; i++) {
     loud(2); // never a whole second of quiet
     quiet(10);
   }
+  loud(4); // "click", the end of what was called off
+  await tick();
+  assert.equal(log.heard.length, 0);
+  quiet(10); // two seconds are up
   loud(20);
   quiet(20);
   await tick();
+  // Heard again, and without a word of what was ignored.
   assert.equal(log.heard.length, 1);
+  assert.ok(log.heard[0].blocks <= 20 + 15 + 10);
 });
 
 test("a soft word before more speech is kept", async () => {

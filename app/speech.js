@@ -78,7 +78,8 @@ class Speech {
   refuse() {
     this.reset();
     this.full = true;
-    this.left = Infinity;
+    // Longer than after a takeover: the person may still be dictating.
+    this.left = 500;
     this.tooLong?.();
   }
   push(bytes) {
@@ -95,7 +96,8 @@ class Speech {
       // A soft first word may already be under way when the second is over.
       this.parts = [...this.parts, data].slice(-LEAD);
       if (this.quiet < 50 && --this.left > 0) return;
-      const lead = this.parts;
+      // Given up without the quiet: none of what was ignored is kept.
+      const lead = this.quiet < 50 ? [] : this.parts;
       this.reset();
       this.parts = lead;
       return;
