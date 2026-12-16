@@ -1049,16 +1049,18 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         },
       );
       live?.begun();
-      await clipboard.write([new ClipboardItem({ "image/png": image })]);
+      await during(
+        clipboard.write([new ClipboardItem({ "image/png": image })]),
+      );
       result = localOnly ? "Screenshot copied" : "Screenshot copied";
       continue;
     }
     if (a === "record") {
       if (!localOnly) await check();
       if (token !== epoch) throw Error("Cancelled");
-      live?.begun();
       const data = await media("record", s.seconds);
       if (token !== epoch) return;
+      live?.begun();
       const file = path.join(
         app.getPath("videos"),
         "Viato-" + Date.now() + ".webm",
@@ -1071,10 +1073,23 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       continue;
     }
     if (a === "open") {
-      if (!localOnly) await check();
+      if (localOnly) {
+        await openProgram(s.text);
+        continue;
+      }
+      await check();
+      const before = await frontWindowNow();
       live?.begun();
-      await openProgram(s.text);
-      if (!localOnly) await rest(220);
+      await during(openProgram(s.text));
+      // Give it a moment to come to the front. How long it takes to be ready is
+      // anyone's guess, so nothing is sent to it before it has been seen.
+      for (let i = 0; i < 8; i++) {
+        await rest(120);
+        if ((await frontWindowNow()) !== before) break;
+      }
+      const next = steps[steps.indexOf(s) + 1];
+      if (next && next.action !== "open") return lookAgain;
+      await rest(220);
       continue;
     }
     if (a === "wait") {
@@ -1105,6 +1120,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
         await arrive(from, a === "move" && i === frames);
+        if (a === "move" && i === frames) live?.begun();
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
@@ -1257,7 +1273,8 @@ function connect() {
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
-        await delay(100);
+        await delay(150);
+        if (token !== epoch) return "";
         const picture = await media("frame");
         const after = await inFront();
         if (token !== epoch) return "";

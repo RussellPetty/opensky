@@ -53,11 +53,17 @@ function failure(status, body) {
 // middle of a web address or a sentence.
 function asksSomething(said) {
   const words = said
-    .replace(/“[^”]*”|"[^"\n]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "x")
+    .replace(/“[^”]*”|"[^"\n]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "X")
+    .replace(/(?<!\p{L})‘[^‘]*?’(?!\p{L})/gu, "X")
+    // A control named in bold: click **Forgot password?**
+    .replace(
+      /\b(click|press|open|tap|choose|select|hit)((?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
+      "$1$2X",
+    )
     .replace(/\]\([^)\s]*\)/g, "")
-    .replace(/[*_]+[?？][*_]+/g, "x")
+    .replace(/[*_]+[?？][*_]+/g, "X")
     .replace(/[*_~[\]]/g, "");
-  const ends = "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!\\p{Ll}))";
+  const ends = "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!(?!(?:yes|no|ok)\\b)\\p{Ll}))";
   return (
     new RegExp("[?؟]" + ends, "u").test(words) ||
     /[？՞፧]/.test(words) ||
