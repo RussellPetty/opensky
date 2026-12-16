@@ -97,7 +97,8 @@ function quartz() {
   let known = null,
     count = 0;
   // The app's focused window: a number that changes when the window does, "-"
-  // when the app has none or does not say, "" when there is no answer.
+  // when the app has none, "?" when it has windows but does not say which one,
+  // "" when there is no answer.
   function windowOf(pid) {
     const app = application(pid);
     if (!app) return "";
@@ -105,9 +106,9 @@ function quartz() {
       patience(app, 0.25);
       const out = [null];
       const code = attribute(app, focusedWindow, out);
-      // No value, attribute not supported, or Accessibility not allowed (and
-      // then nothing is sent anywhere either).
-      if ([-25212, -25205, -25208, -25211].includes(code)) return "-";
+      // No window, or Accessibility not allowed (then nothing is sent at all).
+      if (code === -25212 || code === -25211) return "-";
+      if (code === -25205 || code === -25208) return "?";
       if (code || !out[0]) {
         driver.frontError = code;
         return "";

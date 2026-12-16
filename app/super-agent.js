@@ -131,9 +131,10 @@ class SuperAgent {
       const messages = [...this.history];
       // One id per request, so the server can bill and cap the whole task.
       const task = crypto.randomUUID();
-      // A question that came with nothing to approve, such as a highlight. It
-      // still has to be answered before the next thing that does.
-      let open = "";
+      // What the agent said along with something that needs no approval, such as
+      // a highlight. It may be a question, so it is put to the person with the
+      // next thing that does.
+      let open = [];
       for (let i = 0; i < 20; i++) {
         this.arm();
         this.status("Looking…");
@@ -225,12 +226,16 @@ class SuperAgent {
         const steps = validate(requireTargets(fromPixels(wanted, size)));
         // A reply that explains itself and acts at once is asking, not telling.
         // The person decides, whatever their approval setting.
-        if (/[?？]/.test(said)) open = said;
         const acts = steps.some(
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );
-        const result = await this.act(steps, false, said || (acts ? open : ""));
-        if (acts) open = "";
+        if (said) open.push(said);
+        const result = await this.act(
+          steps,
+          false,
+          acts ? open.join("\n") : "",
+        );
+        if (acts) open = [];
         if (turn.signal.aborted) return;
         // Keep the conversation small: only the newest screenshot is sent.
         content.pop();

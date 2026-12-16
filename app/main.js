@@ -379,7 +379,8 @@ function show() {
   bar.show();
   bar.focus();
   ui("focus");
-  cameBack();
+  // Asking for the bar means wanting something else, whatever had the focus.
+  if (busy && !approval) pause("Paused");
 }
 // Any window of ours that would receive keys, the bar or Settings.
 const ownFocus = () =>
@@ -465,6 +466,7 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
+  submitted = 0;
   // A screenshot or recording still on its way is no longer wanted.
   for (const request of [...requests.values()])
     request.settle(null, "Cancelled");
@@ -496,6 +498,7 @@ function finish(message) {
   visibility?.restore();
   tray?.setToolTip(voice ? listeningTip() : name);
   disarm();
+  submitted = 0;
   busy = false;
   status(message);
   ui("busy", false);
@@ -768,8 +771,12 @@ async function approve(plan, token) {
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
   away = !ownFocus();
-  const pointer = await cursor();
-  return { pointer, window: await frontWindow().catch(() => "unknown") };
+  // Read together, and once: a window that answers later may be another one.
+  const [pointer, window] = await Promise.all([
+    cursor(),
+    frontWindowNow().catch(() => ""),
+  ]);
+  return { pointer, window: window || "unknown" };
 };
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time.
@@ -806,7 +813,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   }
   const planned = steps.filter(changes);
   let restored = null;
-  if (!localOnly && (config.confirm || said) && planned.length)
+  // Some Mac apps do not say which of their windows is in front. Without that
+  // the person has to look.
+  const unsure = !localOnly && String(seenWindow).endsWith(":?");
+  if (!localOnly && (config.confirm || said || unsure) && planned.length)
     restored = await approve(
       {
         said: String(said || "").slice(0, 2000),
@@ -882,21 +892,43 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       )
         throw takeover();
       if (i === 12) {
-        if (movedDuringAction(mode, last, at))
+        const stuck = at.x === from.x && at.y === from.y;
+        if (stuck || movedDuringAction(mode, last, at))
           throw Error("The pointer didn’t move. Try again.");
         return;
       }
       await delay(10);
     }
   };
-  // Opening an app, clicking or a shortcut may change windows on purpose. What
-  // is in front right after it is what the rest of the steps are for. A window
-  // that comes up later than that means looking at the screen again.
-  const settle = async () => {
-    if (expected) expected = await frontWindow().catch(() => "unknown");
-    if (token !== epoch) throw Error("Cancelled");
+  // A batch is for one window from start to finish. When a click or shortcut
+  // leads to another one, the checks above stop and the agent looks again. An
+  // app that was just started may take a moment to appear, and until then the
+  // old window is still in front: nothing more is sent before looking.
+  const sends = (step) =>
+    ["move", "scroll", "press", "type"].includes(step.action) ||
+    step.action.includes("click");
+  const plan = validate(steps);
+  const startsApp = (index) => {
+    const { action, text = "" } = plan[index];
+    if (action === "open") return true;
+    const keys = (value) => value.toLowerCase().replace(/\s/g, "");
+    return (
+      action === "press" &&
+      keys(text) === "enter" &&
+      plan
+        .slice(0, index)
+        .some(
+          (s) =>
+            s.action === "press" &&
+            /^(?:meta|(?:meta|primary|alt|ctrl)\+space|meta\+[rs])$/.test(
+              keys(s.text),
+            ),
+        )
+    );
   };
-  for (const s of validate(steps)) {
+  const lookFirst =
+    "Started it. The steps after that were not done: look at the new screen before continuing.";
+  for (const [index, s] of plan.entries()) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
@@ -909,6 +941,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     let observed;
     if (!["label", "line", "box", "open", "record"].includes(a))
       observed = await check();
+    if (token !== epoch) throw Error("Cancelled");
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
@@ -946,7 +979,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       if (!localOnly) await check();
       await openProgram(s.text);
       if (!localOnly) await delay(220);
-      await settle();
+      if (plan.slice(index + 1).some(sends)) return lookFirst;
       continue;
     }
     if (a === "wait") {
@@ -1044,7 +1077,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
-    if (a === "press" || a.includes("click")) await settle();
+    if (startsApp(index) && plan.slice(index + 1).some(sends)) return lookFirst;
   }
   return result;
 }
@@ -1222,10 +1255,10 @@ listen("command", BAR, async (_, input) => {
   // The bar only works for a signed-in person with a Super Agent.
   if (!ready()) return openPanel("welcome");
   const step = shortcuts.match(input, config.language);
-  submitted = Date.now();
   away = false;
   if (live) live.interrupt();
   else cancel();
+  submitted = driver.enterDown?.() ? Date.now() : 0;
   watchEscape();
   clearTimeout(idleTimer);
   const token = epoch;

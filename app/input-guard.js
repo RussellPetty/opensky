@@ -55,7 +55,9 @@ function alignWindowsPointer(target, current, screen, move, mode) {
     move(physical);
     if (atTarget(screen.getCursorScreenPoint())) return;
   }
-  throw Error("Paused · The pointer moved off target");
+  throw Object.assign(Error("Paused · The pointer moved off target"), {
+    paused: true,
+  });
 }
 
 // `except` is a key to leave out: the Enter that sent the request.

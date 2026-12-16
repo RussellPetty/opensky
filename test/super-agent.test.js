@@ -521,3 +521,40 @@ test("a spoken command is marked as spoken, so a change in cost can be confirmed
     [[{ action: "speed", text: "fast" }], true, "", true],
   ]);
 });
+
+test("words that came with a highlight are put to the person before the next action", async () => {
+  const reply = (content, step) =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "desktop",
+                  arguments: JSON.stringify({ steps: [step] }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  const enter = { action: "press", text: "enter" };
+  const seen = [];
+  const { client } = setup(
+    [
+      // No question mark, and none is needed.
+      reply("Please confirm before I send this.", { action: "wait" }),
+      reply("", enter),
+      reply("", enter),
+      answer("Sent."),
+    ],
+    { act: async (steps, localOnly, said) => (seen.push(said), "") },
+  );
+  await client.ask("send");
+  assert.deepEqual(seen, ["", "Please confirm before I send this.", ""]);
+});
