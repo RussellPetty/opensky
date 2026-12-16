@@ -71,23 +71,10 @@ function windowsTyping(held, except) {
   return false;
 }
 
-// Whether a key was pressed since this was last asked, even one already let go.
-// Windows keeps that in the lowest bit, and reading a key clears it.
-function windowsTyped(held) {
-  let typed = false;
-  for (let vk = 8; vk < 223; vk++) {
-    if (vk >= 0xc3 && vk <= 0xda) continue;
-    const state = held(vk);
-    if (state < 0 || state & 1) typed = true;
-  }
-  return typed;
-}
-
 module.exports = {
   pointerMode,
   movedDuringAction,
   watchMovement,
   alignWindowsPointer,
   windowsTyping,
-  windowsTyped,
 };

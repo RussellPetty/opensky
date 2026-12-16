@@ -24,6 +24,7 @@ function isLoud(data) {
 const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
 const LEAD = 14;
+const LATELY = 50;
 // The longest request: 30 seconds.
 const LONGEST = 1500;
 // Speaking always cancels what is under way, at once. But until the request has
@@ -81,9 +82,9 @@ class Speech {
     }
     this.parts.push(data);
     if (!this.active) {
-      // Everything since a request that is still kept is kept too: a soft "no"
-      // may not be loud enough to be noticed, but it must be read.
-      if (this.parts.length > (this.said ? LONGEST : LEAD)) this.parts.shift();
+      // After a request that is still kept, a little more: a soft "no" may not
+      // be loud enough to be noticed, but it belongs to what follows.
+      if (this.parts.length > (this.said ? LATELY : LEAD)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
         const prefix = this.parts;

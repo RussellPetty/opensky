@@ -479,10 +479,7 @@ test("past 30 seconds the rest is not mistaken for a new request", async () => {
 
 test("typing is watched for while more is being said", async () => {
   let armed = 0;
-  const { loud, quiet, tick } = talk([], {
-    arm: () => armed++,
-    watch: () => armed++,
-  });
+  const { loud, quiet, tick } = talk([], { arm: () => armed++ });
   loud(20);
   quiet(20);
   await tick();
@@ -523,9 +520,7 @@ test("after a refusal, speaking still stops a typed request", async () => {
 });
 
 test("taking over in the middle of a sentence lets go of all of it", async () => {
-  const { client, log, loud, quiet, tick } = talk([], {
-    watch: () => {},
-  });
+  const { client, log, loud, quiet, tick } = talk();
   loud(6); // a cough
   quiet(20);
   await tick();
@@ -548,12 +543,12 @@ test("a soft word before more speech is kept", async () => {
   quiet(20);
   await tick();
   loud(3); // a soft "no", too short to be noticed
-  quiet(40);
+  quiet(30);
   loud(20);
   quiet(20);
   await tick();
   // All of it: 20 + 15, what followed, and the pause that ended it.
-  assert.equal(log.heard[1].blocks, 20 + 15 + 5 + 3 + 40 + 20 + 15);
+  assert.equal(log.heard[1].blocks, 20 + 15 + 5 + 3 + 30 + 20 + 15);
 });
 
 test("what was heard during a request is gone once it is answered", async () => {
@@ -582,6 +577,34 @@ test("a soft first word after taking over is kept", async () => {
   quiet(20);
   await tick();
   assert.equal(log.heard[0].blocks, 14 + 16 + 15);
+});
+
+test("what was added to is asked about before anything is done", async () => {
+  const asked = [];
+  const { log, loud, quiet, tick } = talk(
+    [
+      act([{ action: "label", x: 1, y: 1, text: "Here" }]),
+      act([{ action: "scroll", dy: 100 }]),
+      act([{ action: "scroll", dy: 100 }]),
+      answer("ok"),
+    ],
+    {
+      act: async (steps, local, said, spoken, joined) => {
+        asked.push(joined);
+        return "Executed";
+      },
+    },
+  );
+  loud(20);
+  quiet(20);
+  await tick();
+  loud(6); // a cough
+  quiet(20);
+  await tick();
+  log.heard.at(-1).say("Find the total");
+  await tick();
+  // Pointing something out is free; the first thing it does is asked about.
+  assert.deepEqual(asked, [true, true, false]);
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {

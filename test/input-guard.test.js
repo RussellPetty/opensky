@@ -6,7 +6,6 @@ const {
   watchMovement,
   alignWindowsPointer,
   windowsTyping,
-  windowsTyped,
 } = require("../app/input-guard");
 
 const point = (x, y = 0) => ({ x, y });
@@ -25,19 +24,6 @@ test("Windows gamepad state cannot masquerade as typing or mask real keys", () =
     windowsTyping(() => 1),
     false,
   );
-});
-
-test("a key already let go still counts as typed, once", () => {
-  const pressed = new Set([65, 0xc5]);
-  const read = [];
-  const state = (vk) => {
-    read.push(vk);
-    return pressed.delete(vk) ? 1 : 0;
-  };
-  assert.equal(windowsTyped(state), true);
-  // Every key is read, so none of them is left over for the next look.
-  assert.ok(read.includes(222));
-  assert.equal(windowsTyped(state), false);
 });
 
 test("pointer modes have bounded defaults even with malformed preferences", () => {

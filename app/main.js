@@ -462,19 +462,6 @@ function typing() {
   }
   return driver.typing();
 }
-// A quick key is down for less time than there is between two looks, so each
-// look asks about all the time since the one before.
-let looked = 0;
-function typedSince() {
-  const since = Date.now() - looked;
-  looked = Date.now();
-  // The Enter that sent the request does not count while it is still down.
-  const sending = submitted;
-  // This goes first: on Windows any look at a key forgets that it was pressed.
-  const typed = !!driver.typed?.(since);
-  const now = typing();
-  return now || (!sending && typed);
-}
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
@@ -558,22 +545,14 @@ function disarm() {
 // sending the request is not coming back, so it has to be gone once first.
 // Once it acts, act() checks the pointer and the window in front as well.
 function arm() {
-  // Already watching: starting over would leave a gap.
-  if (monitor) return;
-  typedSince();
+  disarm();
   const id = (monitor = setInterval(() => {
     if (id !== monitor) return;
     if (bar.isDestroyed()) return disarm();
     if (!ownFocus()) away = true;
     else if (away) return cameBack();
-    if (typedSince()) pause("Paused · You started typing");
+    if (typing()) pause("Paused · You started typing");
   }, 45));
-}
-// More is being said: go on watching, without a gap.
-function watch() {
-  const typed = typedSince();
-  arm();
-  if (typed) pause("Paused · You started typing");
 }
 let requestId = 0;
 const requests = new Map();
@@ -831,10 +810,15 @@ let linesIn = -1;
 // after may be only part of it, and there is no telling when it is complete.
 let held = -1;
 // `spoken` is set for a built-in command that came from speech: what heard()
-// saw at the time.
-async function act(steps, localOnly = false, said = "", spoken = null) {
-  // What was typed since the last look counts, before the watch ends.
-  if (monitor && typedSince()) throw takeover("Paused · You started typing");
+// saw at the time. `joined` is set when something was heard after the request
+// was first spoken: it may have been taken back, or done by hand since.
+async function act(
+  steps,
+  localOnly = false,
+  said = "",
+  spoken = null,
+  joined = false,
+) {
   disarm();
   if (!localOnly) shortcuts.reset();
   // Back in the bar since the last look: this is no longer wanted.
@@ -899,12 +883,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   if (
     unsure ||
     broken ||
-    (!localOnly && (config.confirm || said) && planned.length)
+    (!localOnly && (config.confirm || said || joined) && planned.length)
   )
     restored = await approve(
       {
         said: String(said || ""),
         warning: [
+          joined &&
+            "Something was heard after you first spoke. Check that this is still what you want.",
           broken &&
             held === epoch &&
             "This may be part of a longer text. Check that nothing is missing.",
@@ -1226,7 +1212,6 @@ function connect() {
       return media("frame");
     },
     arm,
-    watch,
     heard,
   }));
 }

@@ -69,7 +69,7 @@ class SuperAgent {
       this.prepare,
       this.rate,
     );
-    this.speech.watch = () => this.watch?.();
+    this.speech.watch = () => this.arm();
     this.speech.tooLong = () =>
       this.paused?.(
         "That took longer than 30 seconds. Say it again in one go.",
@@ -252,6 +252,8 @@ class SuperAgent {
           steps,
           false,
           acts ? open.join("\n") : "",
+          null,
+          resumed,
         );
         // Refused before anything was shown or done, so nothing counts as read.
         const refused = result === onePiece;
@@ -261,6 +263,8 @@ class SuperAgent {
           String(result).includes(lookAgain) ||
           /^(?:Not done|Stopped partway):/.test(result);
         if (acts && unfinished && open.length) partly = true;
+        // Asked and answered: from here it is a request like any other.
+        if (acts && !unfinished) resumed = false;
         if (acts && !partly) {
           open = [];
           read = 0;
