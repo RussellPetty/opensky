@@ -207,7 +207,13 @@ test("where the bar can be left out of pictures it stays, small, while the agent
   assert.equal(visibility.park({ x: 500, y: 500 }), false);
   assert.equal(visibility.park({ x: 120, y: 20 }), true);
   assert.equal(win.visible, false);
+  // Not while the pointer rests there: a menu may be open under it.
+  let pointer = { x: 120, y: 20 };
+  visibility.pointer = () => pointer;
   visibility.park();
+  assert.equal(win.visible, false);
+  pointer = { x: 700, y: 560 };
+  visibility.back();
   assert.equal(win.visible, true);
   visibility.restore();
   assert.deepEqual(calls, [true, false]);

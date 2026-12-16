@@ -448,7 +448,11 @@ function pause(message) {
 // Coming back to one of our windows while something is pending means they want
 // something else. Answering a question in the bar is the exception.
 function cameBack() {
-  if (busy && away && !approval) pause("Paused");
+  if (busy && away && !approval) {
+    pause("Paused");
+    // They came to say something else.
+    ui("focus");
+  }
 }
 function takeover(message = "Paused · You took control") {
   return Object.assign(Error(message), { paused: true });
@@ -1280,7 +1284,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     // picture may come before it. Only keys that just move about are quick.
     drawnAt = Date.now() + 600;
     if (!(a === "press" && movesAbout(s.text))) calmAt = drawnAt;
-    if (pointerInput) visibility.back();
+    visibility.back();
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
@@ -1727,7 +1731,9 @@ else
     // the bar can stay in sight while the agent looks. Elsewhere it hides.
     const unseen = mac || process.platform === "win32";
     if (unseen) bar.setContentProtection(true);
-    visibility = new Visibility(bar, unseen ? shrink : null);
+    visibility = new Visibility(bar, unseen ? shrink : null, () =>
+      screen.getCursorScreenPoint(),
+    );
     position(96);
     if (process.platform === "win32")
       setInterval(() => {

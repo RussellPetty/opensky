@@ -174,8 +174,8 @@ class SuperAgent {
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
-    // Set once something was done: from then on there is a task under way.
-    let under = false;
+    // Marked once something was really done: from then on a task is under way.
+    const task = (this.task = { under: false });
     let stopped = false;
     try {
       if (audio) {
@@ -314,7 +314,6 @@ class SuperAgent {
           open.push(said);
           told.push(said);
         }
-        if (acts) under = true;
         const result = await this.act(
           steps,
           false,
@@ -370,7 +369,7 @@ class SuperAgent {
       } else this.fail(e.message, e.action);
     } finally {
       // Called off partway. What comes next may be about it: "no, the other one".
-      if ((turn.signal.aborted || stopped) && under)
+      if ((turn.signal.aborted || stopped) && task.under)
         this.history = [
           ...this.history,
           { role: "user", content: text },
@@ -392,6 +391,7 @@ class SuperAgent {
   }
   // Something is really being done now: what is said next is a new request.
   begun() {
+    if (this.task) this.task.under = true;
     this.speech.settle();
   }
   close() {

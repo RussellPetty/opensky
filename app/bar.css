@@ -284,11 +284,8 @@ body.mini #doing {
   font-size: 13.5px;
   color: var(--muted);
 }
-body.mini #stop {
-  width: 28px;
-  height: 28px;
-}
 body.mini #prompt,
+body.mini #stop,
 body.mini #gear,
 body.mini #go,
 body.mini #progress,

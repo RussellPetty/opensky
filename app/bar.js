@@ -263,10 +263,7 @@ async function beginVoice(automatic = false) {
     if (starting === mine) starting = null;
   }
 }
-// Stop means stop, not pause: its own click says so.
-addEventListener("pointerdown", (event) => {
-  if (!event.target.closest?.("#stop")) viato.send("touched");
-});
+addEventListener("pointerdown", () => viato.send("touched"));
 $("stop").onclick = () => viato.send("stop");
 document.onkeydown = (e) => {
   if (e.isComposing) return;

@@ -495,7 +495,7 @@ test("a request whose added part is cut off is refused", async () => {
   quiet(15);
   await tick();
   loud(740);
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 16; i++) {
     loud(3);
     quiet(1);
   }
@@ -757,11 +757,14 @@ test("only what is said again word for word is left out", async () => {
 
 test("a task that was called off is remembered for what comes next", async () => {
   let release;
-  const { client, calls } = setup([
-    act([{ action: "scroll", dy: 100 }]),
-    () => new Promise((resolve) => (release = resolve)),
-    answer("Opened the other one."),
-  ]);
+  const { client, calls } = setup(
+    [
+      act([{ action: "scroll", dy: 100 }]),
+      () => new Promise((resolve) => (release = resolve)),
+      answer("Opened the other one."),
+    ],
+    { act: async () => (client.begun(), "") },
+  );
   const first = client.ask("open the first invoice");
   await new Promise((resolve) => setTimeout(resolve, 10));
   client.interrupt();
@@ -774,6 +777,7 @@ test("a task that was called off is remembered for what comes next", async () =>
   // So is one the person stopped by taking over.
   const taken = setup([act([{ action: "scroll", dy: 100 }])], {
     act: async () => {
+      taken.client.begun();
       throw Object.assign(Error("Paused · You took control"), { paused: true });
     },
     paused() {},
