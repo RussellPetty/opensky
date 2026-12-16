@@ -294,7 +294,7 @@ function capture() {
   return opening;
 }
 const frameCanvas = document.createElement("canvas");
-async function media(kind, arg) {
+async function media(kind, arg, id) {
   const mine = shown;
   await capture();
   // Cancelled while the screen was being opened.
@@ -308,6 +308,7 @@ async function media(kind, arg) {
       current.onerror = () => reject(Error("Recording failed"));
       current.onstop = () => resolve(new Blob(parts));
       current.start();
+      viato.send("recording", id);
       setTimeout(() => {
         if (current.state === "recording") current.stop();
       }, arg * 1000);
@@ -382,7 +383,11 @@ viato.on("ui", async (name, data) => {
       break;
     case "media":
       try {
-        viato.send("result", data.id, await media(data.kind, data.arg));
+        viato.send(
+          "result",
+          data.id,
+          await media(data.kind, data.arg, data.id),
+        );
       } catch (e) {
         viato.send("result", data.id, null, e.message);
       }

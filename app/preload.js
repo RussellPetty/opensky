@@ -14,6 +14,7 @@ const channels = {
       "command",
       "panel",
       "screenAccess",
+      "recording",
       "approval",
     ],
     invoke: ["voice", "settings", "open"],

@@ -55,7 +55,7 @@ function asksSomething(said) {
   const words = said
     .replace(/“[^”]*”|"[^"]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "X")
     .replace(/(?<!\p{L})‘[^‘]*?’(?!\p{L})/gu, "X")
-    .replace(/(?<![\p{L}\d])'[^'\n]*'(?!\p{L})/gu, "X")
+    .replace(/(?<![\p{L}\d])'(?:[^']|(?<=\p{L})'(?=\p{L}))*'(?!\p{L})/gu, "X")
     // A control named in bold: click **Forgot password?**
     .replace(
       /\b(click|press|open|tap|choose|select|hit)((?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
@@ -66,13 +66,17 @@ function asksSomething(said) {
     .replace(/[*_~[\]]/g, "");
   // What follows is the end, a new sentence, or the answers to pick from.
   const ends =
-    "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!\\p{Ll})|\\s*\\p{L}+\\s*(?:[/|]|$|\\b(?:or|ou|o|oder)\\b))";
+    "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?:(?!\\p{Ll})|(?:yes|no|ok)\\b)|\\s*\\p{L}+\\s*(?:[/|]|$|\\b(?:or|ou|o|oder)\\b))";
   return (
     new RegExp("[?؟]" + ends, "u").test(words) ||
     /[？՞፧]/.test(words) ||
     // Greek asks with what looks like a semicolon, and has another for that.
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
+    // However it ends: what begins like this asks for a yes.
+    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|are you sure|do you|can i|could i|ready to)\b/i.test(
+      words,
+    ) ||
     /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
       words,
     )

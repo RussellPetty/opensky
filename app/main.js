@@ -564,6 +564,9 @@ const isWebm = (data) => {
   const head = Buffer.from(data, 0, Math.min(64, data.byteLength));
   return head.readUInt32BE(0) === 0x1a45dfa3 && head.includes("webm");
 };
+listen("recording", BAR, (_, id) => {
+  if (requests.get(id)?.kind === "record") live?.begun();
+});
 listen("result", BAR, (_, id, value, error) => {
   const request = Number.isInteger(id) && requests.get(id);
   if (!request) return;
@@ -971,8 +974,15 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     return work;
   };
   if (token !== epoch) throw Error("Cancelled");
-  // Only opening apps needs no particular window to be in front.
-  if (planned.some((s) => s.action !== "open") && (await moved()))
+  // Only opening apps needs no particular window to be in front, and a pointer
+  // to something on the screen is for the window it was seen in.
+  const marks =
+    !localOnly &&
+    steps.some((s) => ["label", "box", "line"].includes(s.action));
+  if (
+    (marks || (planned[0] && planned[0].action !== "open")) &&
+    (await moved())
+  )
     return switched(
       "Not done: a different window came to the front first. Look at the new screen before deciding what to do.",
     );
@@ -1060,15 +1070,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     if (a === "record") {
       if (!localOnly) await check();
       if (token !== epoch) throw Error("Cancelled");
-      // Opening the screen takes a moment. After that it is being recorded.
-      const started = setTimeout(() => {
-        if (token === epoch) live?.begun();
-      }, 1000);
-      const data = await media("record", s.seconds).finally(() =>
-        clearTimeout(started),
-      );
+      // begun() is called when the recording has really started.
+      const data = await media("record", s.seconds);
       if (token !== epoch) return;
-      live?.begun();
       const file = path.join(
         app.getPath("videos"),
         "Viato-" + Date.now() + ".webm",
@@ -1082,12 +1086,13 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "open") {
       if (localOnly) {
+        live?.begun();
         await openProgram(s.text);
         continue;
       }
       await check();
       const before = await frontWindowNow();
-      if (token !== epoch) throw Error("Cancelled");
+      await check();
       live?.begun();
       await during(openProgram(s.text));
       // Give it a moment to come to the front. How long it takes to be ready is
@@ -1213,9 +1218,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     // A shortcut may bring up a search box or another window. That takes a
     // moment, and what follows must not go to the one before it.
-    const leads = a === "press" && !staysPut(s.text, process.platform);
-    if (!localOnly)
-      await rest(leads && s !== steps.at(-1) ? 600 : config.slow ? 250 : 55);
+    const next = steps[steps.indexOf(s) + 1];
+    const leads =
+      (a === "press" && !staysPut(s.text, process.platform)) ||
+      (a.includes("click") && ["type", "press"].includes(next?.action));
+    if (!localOnly) await rest(leads && next ? 600 : config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
 }
