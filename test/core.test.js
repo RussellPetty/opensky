@@ -186,3 +186,35 @@ test("what was typed is looked at before Enter or a click", () => {
   assert.equal(beforeLooking([click, type("R"), wait, type("reply")]), 1);
   assert.equal(beforeLooking([enter]), 1);
 });
+
+test("where the bar can be left out of pictures it stays, small, while the agent works", () => {
+  const { Visibility } = require("../app/visibility");
+  const calls = [];
+  const win = {
+    visible: true,
+    isVisible: () => win.visible,
+    isFocused: () => false,
+    isDestroyed: () => false,
+    getBounds: () => ({ x: 100, y: 10, width: 240, height: 60 }),
+    hide: () => (win.visible = false),
+    showInactive: () => (win.visible = true),
+  };
+  const visibility = new Visibility(win, (on) => calls.push(on));
+  assert.equal(visibility.park(), true);
+  assert.equal(visibility.park(), false);
+  assert.deepEqual([calls, win.visible], [[true], true]);
+  // A click underneath it: out of the way, and back for the next look.
+  assert.equal(visibility.park({ x: 500, y: 500 }), false);
+  assert.equal(visibility.park({ x: 120, y: 20 }), true);
+  assert.equal(win.visible, false);
+  visibility.park();
+  assert.equal(win.visible, true);
+  visibility.restore();
+  assert.deepEqual(calls, [true, false]);
+  // Without that it hides, as before.
+  const hiding = new Visibility(win);
+  assert.equal(hiding.park(), true);
+  assert.equal(win.visible, false);
+  hiding.restore();
+  assert.equal(win.visible, true);
+});

@@ -16,7 +16,11 @@ let voice = false,
 const video = document.createElement("video");
 video.muted = true;
 new ResizeObserver(() =>
-  viato.send("resize", document.querySelector("main").offsetHeight + 36),
+  viato.send(
+    "resize",
+    document.querySelector("main").offsetHeight +
+      (document.body.classList.contains("mini") ? 22 : 36),
+  ),
 ).observe(document.querySelector("main"));
 
 const actions = {
@@ -66,16 +70,17 @@ function refresh() {
   $("stop").hidden = !busy && !voice;
   $("gear").hidden = busy || voice;
   $("progress").hidden = !busy;
-  $("state").textContent = voice
-    ? wording?.listening || "Listening"
-    : busy
-      ? wording?.working || "Working"
+  $("state").textContent = busy
+    ? wording?.working || "Working"
+    : voice
+      ? wording?.listening || "Listening"
       : "";
-  $("identity").classList.toggle("listening", voice);
+  $("identity").classList.toggle("listening", voice && !busy);
 }
 function status(text) {
   // Listening is already shown beside the agent's name.
   if (text === "Listening…") text = "";
+  $("doing").textContent = text || wording?.working || "Working";
   $("response").hidden = !text;
   $("answer").textContent = wording && text === "Done" ? wording.done : text;
   $("answer").scrollTop = $("answer").scrollHeight;
@@ -343,6 +348,9 @@ viato.on("ui", async (name, data) => {
       break;
     case "idle":
       dropDisplay();
+      break;
+    case "mini":
+      document.body.classList.toggle("mini", data === true);
       break;
     case "approve":
       approval(data);

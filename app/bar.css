@@ -254,3 +254,46 @@ main {
   opacity: 0.55;
   cursor: default;
 }
+
+/* While the agent works: a small strip that says what it is doing. A click on
+   it pauses and brings the whole bar back. */
+#doing {
+  display: none;
+}
+body.mini main {
+  margin: 6px 10px 16px;
+  border-radius: 20px;
+  cursor: pointer;
+}
+body.mini #command {
+  gap: 6px;
+  padding: 5px 6px 5px 8px;
+}
+body.mini .face {
+  width: 26px;
+  height: 26px;
+  margin-right: 2px;
+}
+body.mini #doing {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+body.mini #stop {
+  width: 28px;
+  height: 28px;
+}
+body.mini #prompt,
+body.mini #gear,
+body.mini #go,
+body.mini #progress,
+body.mini #response,
+body.mini #approve,
+body.mini #identity {
+  display: none;
+}

@@ -15,11 +15,14 @@ function wave(data, rate = 24000) {
   h.writeUInt32LE(data.length, 40);
   return "data:audio/wav;base64," + Buffer.concat([h, data]).toString("base64");
 }
-function isLoud(data) {
+function level(data) {
   let power = 0;
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
-  return power > (data.length / 2) * 380 ** 2;
+  return Math.sqrt(power / (data.length / 2));
 }
+// A fan, a hum or a microphone that turns itself up is not speech. Only what
+// stands out from the quietest moment of the last seconds counts.
+const isLoud = (data, floor = 0) => level(data) > Math.max(380, floor * 3);
 // Blocks are 20 ms. This much quiet ends what was said.
 const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
@@ -37,6 +40,8 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    // How loud the last five seconds were, block by block.
+    this.levels = [];
     // Blocks since anything was last said.
     this.silence = Infinity;
     this.reset();
@@ -66,24 +71,30 @@ class Speech {
     const since = this.active ? 0 : this.silence;
     this.reset();
     this.full = since < 50;
+    // Not for ever: in a noisy room a second of quiet may never come.
+    this.left = 100;
     this.quiet = this.full ? since : 0;
   }
   refuse() {
     this.reset();
     this.full = true;
+    this.left = Infinity;
     this.tooLong?.();
   }
   push(bytes) {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
-    const loud = isLoud(data);
+    this.levels.push(level(data));
+    if (this.levels.length > 250) this.levels.shift();
+    const floor = this.levels.length < 50 ? 0 : Math.min(...this.levels);
+    const loud = isLoud(data, floor);
     this.silence = loud && this.active ? 0 : this.silence + 1;
     // What is left of a sentence that was called off or was too long.
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;
       // A soft first word may already be under way when the second is over.
       this.parts = [...this.parts, data].slice(-LEAD);
-      if (this.quiet < 50) return;
+      if (this.quiet < 50 && --this.left > 0) return;
       const lead = this.parts;
       this.reset();
       this.parts = lead;

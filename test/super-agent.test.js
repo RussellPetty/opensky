@@ -353,7 +353,9 @@ function talk(replies = [], overrides = {}) {
   const say = (level, count) => {
     for (let n = 0; n < count; n++) {
       const data = Buffer.alloc(640);
-      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(level, i);
+      // Speech is never one even tone: every so often it dips for a moment.
+      const now = level && n % 40 === 39 ? 300 : level;
+      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(now, i);
       client.audio(data);
     }
   };
@@ -587,6 +589,42 @@ test("a short noise is no sentence to wait out", async () => {
   loud(10); // "wait, stop"
   assert.ok(turn.signal.aborted);
   assert.equal(log.heard.length, 0);
+});
+
+test("a steady hum is not speech, and what stands out from it is", async () => {
+  const { client, log, tick } = talk();
+  const say = (level, count) => {
+    for (let n = 0; n < count; n++) {
+      const data = Buffer.alloc(640);
+      // A hum that wavers a little, as a fan or a turned-up microphone does.
+      const now = level + (n % 2 ? 40 : -40);
+      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(now, i);
+      client.audio(data);
+    }
+  };
+  say(900, 400); // eight seconds of it
+  await tick();
+  assert.ok(log.heard.length <= 1); // at most its first moments
+  const before = log.heard.length;
+  say(900, 100);
+  say(8000, 20); // someone speaks over it
+  say(900, 20);
+  await tick();
+  assert.equal(log.heard.length, before + 1);
+});
+
+test("after a takeover in a noisy room, speech is heard again in time", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(20);
+  client.interrupt();
+  for (let i = 0; i < 12; i++) {
+    loud(2); // never a whole second of quiet
+    quiet(10);
+  }
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 1);
 });
 
 test("a soft word before more speech is kept", async () => {

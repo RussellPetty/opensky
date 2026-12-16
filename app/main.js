@@ -392,7 +392,7 @@ function noteFront() {
   if (!ours) previous = front;
 }
 function show() {
-  if (visibility) visibility.parked = false;
+  visibility?.restore();
   if (!bar.isFocused()) noteFront();
   bar.show();
   bar.focus();
@@ -1422,20 +1422,44 @@ listen("closePanel", PANEL, () => {
   panel?.hide();
   if (settings().onboarded) show();
 });
+// While the agent works the bar is a small strip that says what it is doing.
+let mini = false;
+const barWidth = () => (mini ? 240 : 520);
+function shrink(on) {
+  mini = on;
+  ui("mini", on);
+  const bounds = bar.getBounds();
+  const width = barWidth();
+  bar.setBounds({
+    ...bounds,
+    x: Math.round(bounds.x + (bounds.width - width) / 2),
+    width,
+    ...(on ? { height: 60 } : {}),
+  });
+}
 listen("resize", BAR, (_, h) => {
   if (bar.isDestroyed() || typeof h !== "number" || !Number.isFinite(h)) return;
-  const height = Math.max(82, Math.min(680, Math.ceil(h)));
+  const height = Math.max(mini ? 40 : 82, Math.min(680, Math.ceil(h)));
   const bounds = bar.getBounds();
+  const width = barWidth();
   const area = screen.getDisplayMatching(bounds).workArea;
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
-  if (bounds.height !== height || bounds.y !== y)
-    bar.setBounds({ ...bounds, y, width: 520, height });
+  if (bounds.height !== height || bounds.y !== y || bounds.width !== width)
+    bar.setBounds({
+      x: Math.round(bounds.x + (bounds.width - width) / 2),
+      y,
+      width,
+      height,
+    });
 });
 listen("stop", BAR, () => stop());
 // A click on the bar is never an accident, even while the focus is on its way
 // back to another app.
 listen("touched", BAR, () => {
-  if (busy && !approval) pause("Paused");
+  if (busy && !approval) {
+    pause("Paused");
+    ui("focus");
+  }
 });
 listen("hide", BAR, () => {
   stop();
@@ -1689,7 +1713,11 @@ else
       title: name + " Bar",
       ...(mac ? { type: "panel" } : {}),
     });
-    visibility = new Visibility(bar);
+    // Mac and Windows can leave a window out of every picture of the screen, so
+    // the bar can stay in sight while the agent looks. Elsewhere it hides.
+    const unseen = mac || process.platform === "win32";
+    if (unseen) bar.setContentProtection(true);
+    visibility = new Visibility(bar, unseen ? shrink : null);
     position(96);
     if (process.platform === "win32")
       setInterval(() => {
