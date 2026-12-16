@@ -38,8 +38,6 @@ const {
   lookAgain,
   typedLines,
   breaksLine,
-  joinLines,
-  splitByEnter,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -675,6 +673,8 @@ let approval = null,
   approvalId = 0;
 function settleApproval(id, value) {
   if (!approval || approval.id !== id) return;
+  // The Enter that sent the request has long been let go.
+  submitted = 0;
   const { timer, resolve } = approval;
   approval = null;
   clearTimeout(timer);
@@ -795,6 +795,8 @@ const heard = async () => {
   ]);
   return { pointer, window: window || "unknown" };
 };
+// The request that had line breaks.
+let linesIn = -1;
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time.
 async function act(steps, localOnly = false, said = "", spoken = null) {
@@ -807,9 +809,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   }
   const token = epoch;
   // Only what will run now is shown for approval. The rest waits for a new look.
-  const all = joinLines(validate(steps));
-  if (!localOnly && splitByEnter(all))
-    return "Not done: text, Enter and more text came together. For a text with several lines, put the line breaks inside the text of one type action. To send or pick something, make Enter the last step.";
+  const all = validate(steps);
   steps = all.slice(0, beforeLooking(all));
   const waiting = steps.length < all.length;
   if (steps.some((s) => s.action === "speed")) {
@@ -844,7 +844,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
-  const broken = planned.some(breaksLine);
+  // Once a request has line breaks, the rest of its text is shown as well.
+  const broken =
+    planned.some(breaksLine) ||
+    (linesIn === epoch && planned.some((s) => s.action === "type"));
+  if (broken) linesIn = epoch;
   // A built-in command is for the window it was given in, also after a question.
   const origin = localOnly
     ? (spoken?.window ?? (broken ? await frontWindow() : undefined))

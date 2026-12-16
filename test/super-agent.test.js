@@ -631,3 +631,39 @@ test("a yes covers what ran; the rest of the same request is asked about again",
   // Already read in the question, so not said again with the answer.
   assert.equal(client.history.at(-1).content, "Sent.");
 });
+
+test("a question that came with a refused draft is not lost", async () => {
+  const pieces = Response.json({
+    choices: [
+      {
+        message: {
+          content: "Which Alex did you mean?",
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: {
+                name: "desktop",
+                arguments: JSON.stringify({
+                  steps: [
+                    { action: "type", text: "Alex" },
+                    { action: "press", text: "enter" },
+                    { action: "type", text: "Draft" },
+                  ],
+                }),
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const { client } = setup([pieces, answer("I stopped.")], {
+    act: assert.fail,
+  });
+  await client.ask("write to Alex");
+  assert.equal(
+    client.history.at(-1).content,
+    "Which Alex did you mean?\nI stopped.",
+  );
+});

@@ -97,7 +97,7 @@ test("one decisive action, then the agent looks again", () => {
   assert.equal(runs(click, type, press("enter")), 2);
   assert.equal(runs(click, type, click), 2);
   assert.equal(runs(click, copy), 1);
-  assert.equal(runs(type, press("enter")), 2);
+  assert.equal(runs(type, press("enter")), 1);
   assert.equal(runs(press("enter"), type), 1);
   // Waiting is kept, so the next look is at what came up.
   assert.equal(runs(press("enter"), wait, copy), 2);
@@ -144,26 +144,38 @@ test("line breaks and Enter with another key are asked about first", () => {
   );
 });
 
-test("a draft in pieces becomes one text, and Enter in the middle is refused", () => {
-  const { joinLines, splitByEnter } = require("../app/commands");
+test("a draft in pieces is refused, sending and picking are not", () => {
+  const { draftInPieces } = require("../app/commands");
   const type = (text) => ({ action: "type", text });
   const press = (text) => ({ action: "press", text });
   const click = { action: "click", x: 1, y: 1 };
-  const wait = { action: "wait" };
-  assert.deepEqual(
-    joinLines([click, type("a"), press("Shift + Enter"), wait, type("b")]),
-    [click, type("a\nb")],
-  );
-  assert.deepEqual(joinLines([press("shift+enter"), type("b")]), [type("\nb")]);
-  // Nothing to join: left as it was.
+  const pieces = [
+    [click, type("a"), press("shift+enter"), type("b")],
+    [type("a"), press("primary+b"), press("Shift + Enter"), type("b")],
+    [type("a"), press("shift+enter"), press("tab"), type("b")],
+    [type("a"), press("shift+enter")],
+    [type("a"), press("enter"), type("b")],
+  ];
+  for (const steps of pieces) assert.equal(draftInPieces(steps), true);
   for (const steps of [
-    [press("shift+enter")],
+    [type("a\nb")],
     [type("a"), press("enter")],
-    [click, wait, type("a"), wait],
+    [press("enter"), type("a")],
+    [press("shift+enter")],
     [type("a"), press("tab"), type("b")],
   ])
-    assert.deepEqual(joinLines(steps), steps);
-  assert.equal(splitByEnter([type("a"), press("enter"), type("b")]), true);
-  assert.equal(splitByEnter([click, type("a"), press("enter")]), false);
-  assert.equal(splitByEnter([press("enter"), type("a")]), false);
+    assert.equal(draftInPieces(steps), false);
+});
+test("what was typed is looked at before Enter or a click", () => {
+  const { beforeLooking } = require("../app/commands");
+  const at = { action: "type", text: "@" };
+  const type = (text) => ({ action: "type", text });
+  const enter = { action: "press", text: "enter" };
+  const wait = { action: "wait" };
+  const click = { action: "click", x: 1, y: 1 };
+  assert.equal(beforeLooking([at, wait, type("Alex"), enter]), 2);
+  assert.equal(beforeLooking([type("@Alex"), enter]), 1);
+  assert.equal(beforeLooking([type("hello"), click]), 1);
+  assert.equal(beforeLooking([click, type("R"), wait, type("reply")]), 1);
+  assert.equal(beforeLooking([enter]), 1);
 });

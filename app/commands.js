@@ -344,7 +344,7 @@ function staysPut(value, platform = process.platform) {
 // one decisive action, then look. Opening an app, a key that is not plain
 // editing, or a click can lead somewhere else than expected. After a click,
 // typing may follow, so a text box can be filled in, but nothing that could
-// send it or that depends on the result.
+// send it or that depends on the result: that takes a look at what was typed.
 function beforeLooking(steps, platform = process.platform) {
   let after = "";
   for (const [index, step] of steps.entries()) {
@@ -358,8 +358,10 @@ function beforeLooking(steps, platform = process.platform) {
       [...typedLines(step.text)[0]].length > 1;
     const edits =
       writes || (action === "press" && staysPut(step.text, platform));
-    if (after === "start" || (after === "click" && !edits)) return index;
-    if (click) after = "click";
+    // After a click or typing only more of the same box may follow. What was
+    // typed may have opened a menu, where Enter picks instead of sends.
+    if (after === "start" || (after && !edits)) return index;
+    if (click || writes) after = "box";
     else if (["open", "press", "type"].includes(action) && !edits)
       after = "start";
   }
@@ -370,42 +372,21 @@ function beforeLooking(steps, platform = process.platform) {
 const breaksLine = (step) =>
   (step.action === "type" && typedLines(step.text).length > 1) ||
   (step.action === "press" && /\+enter$/i.test(step.text.replace(/\s/g, "")));
-// A draft may come in pieces: text, Shift+Enter, more text. Put together it is
-// one text, shown and approved as a whole before any of it is typed.
-const pressed = (step, keys) =>
-  step.action === "press" &&
-  step.text.toLowerCase().replace(/\s/g, "") === keys;
-function joinLines(steps) {
-  const joined = [];
-  for (let i = 0; i < steps.length; i++) {
-    let text = "",
-      typed = false,
-      end = i;
-    for (let j = i; steps[i].action !== "wait" && j < steps.length; j++) {
-      const step = steps[j];
-      if (step.action === "wait") continue;
-      if (step.action === "type") typed = true;
-      else if (!pressed(step, "shift+enter")) break;
-      text += step.action === "type" ? step.text : "\n";
-      end = j + 1;
-    }
-    if (typed && end > i + 1) {
-      joined.push({ action: "type", text });
-      i = end - 1;
-    } else joined.push(steps[i]);
-  }
-  return joined;
+// A draft in pieces: typing together with a line break pressed as a key, or
+// typing on after Enter. The person could not see the whole text before the
+// first part is typed, so the agent has to send it as one text.
+function draftInPieces(steps) {
+  const types = steps.flatMap((step, i) => (step.action === "type" ? [i] : []));
+  if (!types.length) return false;
+  return steps.some((step, i) => {
+    if (step.action !== "press") return false;
+    const keys = step.text.toLowerCase().replace(/\s/g, "");
+    if (keys === "enter") return types[0] < i && types.at(-1) > i;
+    return /\+enter$/.test(keys) && /shift|alt/.test(keys);
+  });
 }
-// Text, a plain Enter, then more text: either a draft that would be sent half
-// done, or two things that need a look in between. The agent has to say which.
-function splitByEnter(steps) {
-  const typed = steps.findIndex((step) => step.action === "type");
-  if (typed < 0) return false;
-  const enter = steps.findIndex(
-    (step, i) => i > typed && pressed(step, "enter"),
-  );
-  return enter > 0 && steps.slice(enter).some((step) => step.action === "type");
-}
+const onePiece =
+  "Not done: the text came in pieces. Put a text with several lines in one type action, with the line breaks inside it. Do any formatting afterwards. To send or pick something, press Enter on its own after looking at the screen.";
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
 // Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
@@ -423,8 +404,8 @@ module.exports = {
   lookAgain,
   typedLines,
   breaksLine,
-  joinLines,
-  splitByEnter,
+  draftInPieces,
+  onePiece,
   local,
   LocalCommands,
   programs,
