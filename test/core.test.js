@@ -32,7 +32,6 @@ test("only keys that leave everything where it was may be followed by more", () 
       "down",
       "shift+left",
       "backspace",
-      "x",
       "primary+a",
       "primary+c",
       "primary+v",
@@ -45,6 +44,9 @@ test("only keys that leave everything where it was may be followed by more", () 
       // May pick, send or press something.
       "enter",
       "shift+enter",
+      "x",
+      "shift+r",
+      "/",
       "primary+enter",
       "space",
       "escape",
@@ -79,4 +81,38 @@ test("only keys that leave everything where it was may be followed by more", () 
   assert.equal(staysPut("meta+a", "darwin"), true);
   for (const keys of ["meta+a", "meta+v", "meta+q", "meta+r"])
     assert.equal(staysPut(keys, "win32"), false, keys);
+});
+
+test("one decisive action, then the agent looks again", () => {
+  const { beforeLooking } = require("../app/commands");
+  const type = { action: "type", text: "hi" };
+  const press = (text) => ({ action: "press", text });
+  const click = { action: "click", x: 1, y: 1 };
+  const wait = { action: "wait" };
+  const copy = { action: "copy_region", x: 1, y: 1, w: 1, h: 1 };
+  const open = { action: "open", text: "notes" };
+  const runs = (...steps) => beforeLooking(steps, "darwin");
+  // A text box can be filled in, but sending it takes another look.
+  assert.equal(runs(click, type, press("tab"), type), 4);
+  assert.equal(runs(click, type, press("enter")), 2);
+  assert.equal(runs(click, type, click), 2);
+  assert.equal(runs(click, copy), 1);
+  assert.equal(runs(type, press("enter")), 2);
+  assert.equal(runs(press("enter"), type), 1);
+  // Waiting is kept, so the next look is at what came up.
+  assert.equal(runs(press("enter"), wait, copy), 2);
+  assert.equal(runs(press("primary+k"), type), 1);
+  assert.equal(runs(open, wait, type), 2);
+  assert.equal(runs(press("primary+a"), press("primary+c")), 2);
+  assert.equal(runs(open), 1);
+});
+test("line breaks are typed as lines, never as a key that sends", () => {
+  const { typedLines } = require("../app/commands");
+  assert.deepEqual(typedLines("a\r\nb\n\nc\rd\te\u0007"), [
+    "a",
+    "b",
+    "",
+    "c",
+    "d    e",
+  ]);
 });

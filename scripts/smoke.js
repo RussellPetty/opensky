@@ -288,31 +288,6 @@ const opened = [];
       console.log("Coming back to the bar pauses it");
     }
 
-    // Nothing is typed after Enter until the agent has looked again.
-    server.state.script.push(
-      {
-        steps: [
-          { action: "press", text: "enter" },
-          { action: "type", text: "not yet" },
-        ],
-      },
-      "Looked first.",
-    );
-    await run(
-      bar,
-      'input.value="Pick and write"; $("command").requestSubmit()',
-    );
-    await until(bar, '$("answer").textContent==="Looked first."');
-    assert.match(
-      JSON.stringify(
-        JSON.parse(
-          server.state.requests.findLast((r) => r.path.includes("/chat/")).body,
-        ).messages.findLast((m) => m.role === "tool"),
-      ),
-      /were not done/,
-    );
-    console.log("It looks again after Enter");
-
     // When the agent explains itself while acting, nothing happens until
     // the person says yes. Saying no ends the request with nothing changed.
     const asked = server.state.requests.length;

@@ -329,26 +329,52 @@ function validate(steps) {
   }
   return steps;
 }
-// Whether a key press leaves everything where it was, so that more may follow
-// without looking again. Moving the cursor, deleting, select all, copy, cut,
-// paste and undo do. Enter, Space and every other shortcut may pick something,
-// send something or call something up, and that can take a moment to show.
+// Whether a key press only edits or moves about in the text box it was pressed
+// in. Every other key or shortcut may pick something, send something or call
+// something up, and that can take a moment to show.
+const editing =
+  /^(?:(?:shift\+)?(?:tab|left|right|up|down|home|end|pageup|pagedown|backspace|delete)|MAIN\+(?:[acvxz]|shift\+z)|shift\+MAIN\+z)$/;
 function staysPut(value, platform = process.platform) {
-  const keys = value
-    .toLowerCase()
-    .split("+")
-    .map((key) => key.trim());
-  const key = keys.pop();
-  if (["primary", "ctrl", "alt", "shift", "meta"].includes(key)) return false;
-  const held = keys.filter((name) => name !== "shift");
-  if (!held.length) return !["enter", "space", "escape"].includes(key);
-  const main =
-    platform === "darwin" ? ["primary", "meta"] : ["primary", "ctrl"];
-  if (!held.every((name) => main.includes(name))) return false;
-  return (keys.includes("shift") ? /^z$/ : /^[acvxz]$/).test(key);
+  const main = platform === "darwin" ? "(?:primary|meta)" : "(?:primary|ctrl)";
+  return RegExp(editing.source.replaceAll("MAIN", main)).test(
+    value.toLowerCase().replace(/\s/g, ""),
+  );
 }
+// How many of these steps may run before looking at the screen again. The rule:
+// one decisive action, then look. Opening an app, a key that is not plain
+// editing, or a click can lead somewhere else than expected. After a click,
+// typing may follow, so a text box can be filled in, but nothing that could
+// send it or that depends on the result.
+function beforeLooking(steps, platform = process.platform) {
+  let after = "";
+  for (const [index, step] of steps.entries()) {
+    const { action } = step;
+    if (["label", "box", "line", "wait"].includes(action)) continue;
+    const click = action.includes("click");
+    const edits =
+      action === "type" ||
+      (action === "press" && staysPut(step.text, platform));
+    if (after === "start" || (after === "click" && !edits)) return index;
+    if (click) after = "click";
+    else if (action === "open" || (action === "press" && !edits))
+      after = "start";
+  }
+  return steps.length;
+}
+const lookAgain =
+  "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
+// Typed text as lines. A line break sent as a plain Enter would send a message
+// in many apps, and a tab would move on to the next control.
+const typedLines = (text) =>
+  text
+    .replace(/\t/g, "    ")
+    .split(/\r\n|[\r\n\u2028\u2029]/)
+    .map((line) => line.replace(/[\u0000-\u001f\u007f]/g, ""));
 module.exports = {
   staysPut,
+  beforeLooking,
+  lookAgain,
+  typedLines,
   local,
   LocalCommands,
   programs,

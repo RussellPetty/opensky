@@ -6,6 +6,7 @@ const {
   requireTargets,
   jpegSize,
   LocalCommands,
+  lookAgain,
 } = require("./commands");
 const { viatoOrigin } = require("./origin");
 
@@ -239,7 +240,11 @@ class SuperAgent {
           false,
           acts ? open.join("\n") : "",
         );
-        if (acts) open = [];
+        // Until everything asked about has run, each part is asked about again.
+        const unfinished =
+          String(result).includes(lookAgain) ||
+          /^(?:Not done|Stopped partway):/.test(result);
+        if (acts && !unfinished) open = [];
         if (turn.signal.aborted) return;
         // Keep the conversation small: only the newest screenshot is sent.
         content.pop();

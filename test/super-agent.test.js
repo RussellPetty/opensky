@@ -585,3 +585,47 @@ test("an explanation given with a highlight is part of the final answer", async 
   await client.ask("when is it?");
   assert.match(JSON.stringify(events), /The renewal is May 1\.\\nDone\./);
 });
+
+test("a yes covers what ran; the rest of the same request is asked about again", async () => {
+  const { lookAgain } = require("../app/commands");
+  const reply = (content, steps) =>
+    Response.json({
+      choices: [
+        {
+          message: {
+            content,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "desktop",
+                  arguments: JSON.stringify({ steps }),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  const enter = { action: "press", text: "enter" };
+  const seen = [];
+  const results = [lookAgain, "", ""];
+  const { client } = setup(
+    [
+      reply("I will send this to Alex.", [{ action: "type", text: "hi" }]),
+      reply("", [enter]),
+      reply("", [enter]),
+      answer("Sent."),
+    ],
+    {
+      act: async (steps, localOnly, said) => (seen.push(said), results.shift()),
+    },
+  );
+  await client.ask("send");
+  assert.deepEqual(seen, [
+    "I will send this to Alex.",
+    "I will send this to Alex.",
+    "",
+  ]);
+});

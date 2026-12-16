@@ -34,7 +34,9 @@ const {
   folders,
   programs,
   validate,
-  staysPut,
+  beforeLooking,
+  lookAgain,
+  typedLines,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -774,11 +776,6 @@ async function approve(plan, token) {
   }
   return pointer;
 }
-// Steps that depend on what is on the screen: input, and pictures of it.
-const sends = (step) =>
-  ["move", "scroll", "press", "type", "record", "copy_region"].includes(
-    step.action,
-  ) || step.action.includes("click");
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
@@ -801,7 +798,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     throw Error("Cancelled");
   }
   const token = epoch;
-  validate(steps);
+  // Only what will run now is shown for approval. The rest waits for a new look.
+  const all = validate(steps);
+  steps = all.slice(0, beforeLooking(all));
+  const waiting = steps.length < all.length;
   if (steps.some((s) => s.action === "speed")) {
     // Only the person can change speed, never the agent.
     if (!localOnly || steps.length !== 1) throw Error("Unsupported action");
@@ -924,14 +924,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
   };
   // A batch is for one window from start to finish. When a click or shortcut
-  // leads to another one, the checks above stop and the agent looks again. A
-  // search box or an app that was just called up may take a moment to appear,
-  // and until then the old window is still in front: nothing more is sent
-  // before looking.
-  const plan = validate(steps);
-  const lookFirst =
-    "Done up to there. Something new may be opening, so the steps after that were not done: look at the new screen before continuing.";
-  for (const [index, s] of plan.entries()) {
+  // leads to another one, the checks above stop and the agent looks again.
+  for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
@@ -982,7 +976,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       if (!localOnly) await check();
       await openProgram(s.text);
       if (!localOnly) await delay(220);
-      if (plan.slice(index + 1).some(sends)) return lookFirst;
       continue;
     }
     if (a === "wait") {
@@ -1072,18 +1065,24 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "type") {
       // Short pieces, so Stop and taking over cut typing off quickly.
-      for (const chunk of s.text.match(/.{1,60}/gsu)) {
-        if (await moved()) return switched(stoppedEarly);
-        await check();
-        await driver.type(chunk);
-        await delay(12);
+      for (const [row, line] of typedLines(s.text).entries()) {
+        if (row) {
+          if (await moved()) return switched(stoppedEarly);
+          await check();
+          await driver.press("shift+enter");
+          await delay(12);
+        }
+        for (const chunk of line.match(/.{1,60}/gsu) || []) {
+          if (await moved()) return switched(stoppedEarly);
+          await check();
+          await driver.type(chunk);
+          await delay(12);
+        }
       }
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
-    if (a === "press" && !staysPut(s.text) && plan.slice(index + 1).some(sends))
-      return lookFirst;
   }
-  return result;
+  return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
 }
 function connect() {
   const key = readKey(config, safeStorage);
