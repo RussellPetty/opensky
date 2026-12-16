@@ -626,7 +626,6 @@ async function media(kind, arg) {
       img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
     return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
   }
-  if (kind === "record") return capture(kind, arg, 25000);
   // Opening the screen again can hang, on a Mac most of all. Start it afresh
   // once before giving up.
   const token = epoch;
@@ -639,15 +638,19 @@ async function media(kind, arg) {
     return capture(kind, arg, 15000);
   }
 }
+let listed = 0;
 const notOpened =
   "Your screen didn’t open. Try again, or quit and reopen Viato Desktop.";
 function capture(kind, arg, patience) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
-    const timer = setTimeout(
-      () => requests.get(id)?.settle(null, notOpened, "", true),
-      patience,
-    );
+    const late = () => {
+      // Once it is being recorded, it takes as long as was asked for.
+      if (requests.get(id)?.started) timer = setTimeout(late, 30000);
+      else requests.get(id)?.settle(null, notOpened, "", true);
+      if (requests.has(id)) requests.get(id).started = false;
+    };
+    let timer = setTimeout(late, patience);
     requests.set(id, {
       kind,
       settle: (value, error, action, late = false) => {
@@ -1075,6 +1078,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       continue;
     }
     if (a === "copy_region") {
+      if (!localOnly && drawnAt > Date.now()) await rest(drawnAt - Date.now());
       const data = await during(media("crop", s));
       await check();
       if (await moved()) return switched(stoppedEarly);
@@ -1099,16 +1103,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       if (token !== epoch) throw Error("Cancelled");
       // begun() is called when the recording has really started.
       const work = media("record", s.seconds);
-      const request = requests.get(requestId);
+      const started = () => !!requests.get(requestId)?.started;
       let over = false;
       work.then(
         () => (over = true),
         () => (over = true),
       );
       // Until it records, the person can still take over.
-      while (!over && !request.started) {
+      while (!over && !started()) {
         await Promise.race([work.catch(() => {}), delay(40)]);
-        if (!over && !request.started) await check();
+        if (!over && !started()) await check();
       }
       const data = await work;
       if (token !== epoch) return;
@@ -1259,12 +1263,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     // takes a moment, and nothing may go to the one before it meanwhile.
     if (
       a.includes("click") ||
-      (a === "press" && !staysPut(s.text, process.platform)) ||
+      (a === "press" &&
+        // A pasted file or picture can open a preview of its own.
+        (!staysPut(s.text, process.platform) || /\+\s*v$/i.test(s.text))) ||
       // One character on its own is often a shortcut too.
       (a === "type" && [...s.text].length === 1)
     )
       calmAt = Date.now() + 600;
-    if (a !== "move") drawnAt = Date.now() + 600;
+    drawnAt = Date.now() + 600;
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
@@ -1641,7 +1647,9 @@ else
           const sources = await Promise.race([
             desktopCapturer.getSources({
               types: ["screen"],
-              thumbnailSize: { width: 0, height: 0 },
+              // Never the same twice in a row: Electron answers equal questions
+              // together, so a second try would wait for the first.
+              thumbnailSize: { width: ++listed % 2, height: 0 },
             }),
             new Promise((resolve) => (timer = setTimeout(resolve, 4000))),
           ]).finally(() => clearTimeout(timer));

@@ -37,6 +37,8 @@ class Speech {
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    // Blocks since the last sound.
+    this.silence = Infinity;
     this.reset();
   }
   // The request is about to do something, or is over. Nothing is added to it.
@@ -58,12 +60,10 @@ class Speech {
   // so it is ignored until there has been a second of quiet.
   drop() {
     if (this.full) return;
+    // This very sound is what calls the rest off.
+    if (this.starting) return this.reset();
     // Right after the last words more may follow, as in "Do not … press Enter".
-    const since = this.active
-      ? 0
-      : this.said
-        ? this.parts.length + PAUSE
-        : Infinity;
+    const since = this.active ? 0 : this.silence;
     this.reset();
     this.full = since < 50;
     this.quiet = this.full ? since : 0;
@@ -77,6 +77,7 @@ class Speech {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
     const loud = isLoud(data);
+    this.silence = loud ? 0 : this.silence + 1;
     // What is left of a sentence that was called off or was too long.
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;
@@ -99,7 +100,9 @@ class Speech {
         const said = this.said;
         // The request itself goes on: only what it led to so far is called off.
         this.said = null;
+        this.starting = true;
         this.start();
+        this.starting = false;
         if (said && said.length + prefix.length > 1500) return this.refuse();
         this.parts = said ? [...said, ...prefix] : prefix;
         this.resumed = !!said;

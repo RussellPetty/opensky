@@ -554,6 +554,27 @@ test("taking over in a short pause lets go of what follows too", async () => {
   assert.equal(log.heard.length, 2);
 });
 
+test("taking over while it acts lets go of the rest of the sentence", async () => {
+  const takeover = Object.assign(Error("Paused · You took control"), {
+    paused: true,
+  });
+  const { log, loud, quiet, tick } = talk([], {
+    act: async () => {
+      throw takeover;
+    },
+  });
+  loud(20); // "scroll down"
+  quiet(20);
+  await tick();
+  log.heard[0].say("Scroll down.");
+  await tick();
+  assert.deepEqual(log.events, [["paused", takeover.message]]);
+  loud(20); // "press Enter"
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 1);
+});
+
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);
@@ -742,6 +763,8 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Is it OK if I click **Send?**",
     "OK to click **Send?**",
     "I’m ready — want me to click **Send?**",
+    "I’m ready: want me to click **Send?**",
+    "Send it now? reply yes to send or no to cancel.",
     "The draft is ready. Click **Send?**",
     "Go ahead and click **Send?**",
     "The draft is ready — want me to click **Send?**",

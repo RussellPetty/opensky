@@ -296,13 +296,17 @@ if (process.platform === "linux") {
     console.log("A refused screen says what to do");
     // The screen does not open the first time: it is tried again by itself.
     let hung = 0;
-    desktopCapturer.getSources = (options) =>
-      hung++ ? getSources(options) : new Promise(() => {});
+    const listings = [];
+    desktopCapturer.getSources = (options) => {
+      listings.push(JSON.stringify(options));
+      return hung++ ? getSources(options) : new Promise(() => {});
+    };
     server.state.script.push("Second try.");
     await run(bar, 'input.value="What is this?"; $("command").requestSubmit()');
     await until(bar, '$("answer").textContent==="Second try."');
     desktopCapturer.getSources = getSources;
     assert.equal(hung, 2);
+    assert.notEqual(listings[0], listings[1]);
     console.log("A screen that did not open was opened again");
 
     // Moving the mouse while the agent is only thinking is not taking over.

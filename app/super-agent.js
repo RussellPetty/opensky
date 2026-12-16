@@ -74,7 +74,7 @@ function asksSomething(said) {
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
     // However it ends: what begins like this asks for a yes.
-    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i)\b/i.test(
+    /\breply yes\b|(?:^|[.!?:\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i)\b/i.test(
       words,
     ) ||
     /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
@@ -88,14 +88,16 @@ const together = (pieces) =>
   pieces
     .filter((piece, i) => {
       const inside = (later) => {
-        const at = later.indexOf(piece);
-        return (
-          at >= 0 &&
-          /(?:^|[.!?\n])\s*$/.test(later.slice(0, at)) &&
-          (/[.!?]$/.test(piece) ? /^$|\s/ : /^$|\n/).test(
-            later.charAt(at + piece.length),
+        for (let at = later.indexOf(piece); at >= 0;) {
+          const after = later.charAt(at + piece.length);
+          if (
+            /(?:^|[.!?\n])\s*$/.test(later.slice(0, at)) &&
+            (/[.!?]$/.test(piece) ? /^$|\s/ : /^$|\n/).test(after)
           )
-        );
+            return true;
+          at = later.indexOf(piece, at + 1);
+        }
+        return false;
       };
       return !pieces.slice(i + 1).some(inside);
     })
@@ -356,8 +358,10 @@ class SuperAgent {
       throw Error("Paused after 20 rounds.");
     } catch (e) {
       if (turn.signal.aborted) return;
-      if (e.paused && this.paused) this.paused(e.message);
-      else this.fail(e.message, e.action);
+      if (e.paused && this.paused) {
+        this.speech.drop();
+        this.paused(e.message);
+      } else this.fail(e.message, e.action);
     } finally {
       if (this.turn === turn) {
         this.turn = null;
