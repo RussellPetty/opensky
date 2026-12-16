@@ -674,6 +674,9 @@ test("a question mark in an address or in quotes is not a question", async () =>
     "I’ll type notes; then press Enter.",
     "I’ll click the **?** icon to open Help.",
     "I’ll click **Forgot password?**.",
+    "I’ll click the Forgot password? link.",
+    "I’ll type 'Would you like to join us?' into the draft.",
+    'I’ll type "Hi Jo,\nCan we meet tomorrow?\nSam" into the draft.',
     "I’ll type ‘Would you like to join us?’ into the draft.",
     "I’ll click “Forgot password?” to start the reset.",
   ]) {
@@ -713,6 +716,10 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Ready to send? “Yes” or “No”.",
     "Send this to Sam? “Yes” will send it immediately.",
     "Send this now? **yes** / **no**",
+    "This will send the email to Sam. Proceed? [y/n]",
+    "Can I go ahead and click **Send?**",
+    "¿Envío el mensaje a Sam? **sí** / **no**",
+    "Envoyer le message à Sam ? **oui** / **non**",
     "Ready to send it to Jo. OK?\nIt goes out at once.",
   ]) {
     const reply = Response.json({

@@ -35,6 +35,7 @@ const {
   programs,
   validate,
   beforeLooking,
+  staysPut,
   lookAgain,
   typedLines,
   breaksLine,
@@ -1035,6 +1036,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
+      live?.begun();
       continue;
     }
     if (a === "copy_region") {
@@ -1058,7 +1060,13 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     if (a === "record") {
       if (!localOnly) await check();
       if (token !== epoch) throw Error("Cancelled");
-      const data = await media("record", s.seconds);
+      // Opening the screen takes a moment. After that it is being recorded.
+      const started = setTimeout(() => {
+        if (token === epoch) live?.begun();
+      }, 1000);
+      const data = await media("record", s.seconds).finally(() =>
+        clearTimeout(started),
+      );
       if (token !== epoch) return;
       live?.begun();
       const file = path.join(
@@ -1079,6 +1087,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
       await check();
       const before = await frontWindowNow();
+      if (token !== epoch) throw Error("Cancelled");
       live?.begun();
       await during(openProgram(s.text));
       // Give it a moment to come to the front. How long it takes to be ready is
@@ -1202,7 +1211,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         }
       }
     }
-    if (!localOnly) await rest(config.slow ? 250 : 55);
+    // A shortcut may bring up a search box or another window. That takes a
+    // moment, and what follows must not go to the one before it.
+    const leads = a === "press" && !staysPut(s.text, process.platform);
+    if (!localOnly)
+      await rest(leads && s !== steps.at(-1) ? 600 : config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
 }

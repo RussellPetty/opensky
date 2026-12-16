@@ -53,8 +53,9 @@ function failure(status, body) {
 // middle of a web address or a sentence.
 function asksSomething(said) {
   const words = said
-    .replace(/“[^”]*”|"[^"\n]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "X")
+    .replace(/“[^”]*”|"[^"]*"|«[^»]*»|„[^“”]*[“”]|「[^」]*」|`[^`]*`/g, "X")
     .replace(/(?<!\p{L})‘[^‘]*?’(?!\p{L})/gu, "X")
+    .replace(/(?<![\p{L}\d])'[^'\n]*'(?!\p{L})/gu, "X")
     // A control named in bold: click **Forgot password?**
     .replace(
       /\b(click|press|open|tap|choose|select|hit)((?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
@@ -63,14 +64,16 @@ function asksSomething(said) {
     .replace(/\]\([^)\s]*\)/g, "")
     .replace(/[*_]+[?？][*_]+/g, "X")
     .replace(/[*_~[\]]/g, "");
-  const ends = "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!(?!(?:yes|no|ok)\\b)\\p{Ll}))";
+  // What follows is the end, a new sentence, or the answers to pick from.
+  const ends =
+    "[)}.!]*(?:\\s*$|\\s*\\n|\\s+(?!\\p{Ll})|\\s*\\p{L}+\\s*(?:[/|]|$|\\b(?:or|ou|o|oder)\\b))";
   return (
     new RegExp("[?؟]" + ends, "u").test(words) ||
     /[？՞፧]/.test(words) ||
     // Greek asks with what looks like a semicolon, and has another for that.
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
-    /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bdo you want\b|\bwould you like\b/i.test(
+    /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
       words,
     )
   );
@@ -84,7 +87,7 @@ const together = (pieces) =>
         .slice(i + 1)
         .every(
           (later) =>
-            later !== piece &&
+            !`\n${later}\n`.includes(`\n${piece}\n`) &&
             !(later.startsWith(piece) && /\s/.test(later[piece.length])),
         ),
     )
