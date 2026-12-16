@@ -33,6 +33,25 @@ const server = mock({
   ],
 });
 const opened = [];
+// Everything the app sends to the desktop on Linux, in order.
+const sentKeys = [];
+if (process.platform === "linux") {
+  const child = require("node:child_process");
+  const { promisify } = require("node:util");
+  const original = child.execFile;
+  const note = (file, args) => {
+    if (file === "xdotool" && ["type", "key", "click"].includes(args?.[0]))
+      sentKeys.push(args.join(" "));
+  };
+  child.execFile = (file, args, ...rest) => {
+    note(file, args);
+    return original(file, args, ...rest);
+  };
+  child.execFile[promisify.custom] = (file, args, ...rest) => {
+    note(file, args);
+    return original[promisify.custom](file, args, ...rest);
+  };
+}
 
 (async () => {
   process.env.VIATO_ORIGIN = await server.listen();
@@ -374,17 +393,15 @@ const opened = [];
           { action: "type", text: "Second line" },
         ],
       },
-      // Trying again a line at a time is shown first as well.
-      { steps: [{ action: "type", text: "First line" }] },
+      // Trying again in pieces is shown first as well, down to a plain Enter.
+      { steps: [{ action: "press", text: "enter" }] },
     );
+    sentKeys.length = 0;
     await run(bar, 'input.value="Two lines"; $("command").requestSubmit()');
     await until(
       bar,
-      asks + ' && $("approveSteps").textContent.includes("First line")',
-    );
-    assert.equal(
-      await run(bar, '$("approveSteps").textContent.includes("Second")'),
-      false,
+      asks +
+        ' && $("approveSteps").textContent==="press enter" && $("approveWarning").textContent.includes("longer text")',
     );
     const refusal = JSON.parse(
       server.state.requests.findLast((r) => r.path.includes("/chat/")).body,
@@ -412,6 +429,7 @@ const opened = [];
     await run(bar, '$("approveNo").click()');
     await until(bar, '$("approve").hidden');
     assert.equal(server.state.requests.length, sent);
+    assert.deepEqual(sentKeys, [], "nothing was typed before a yes");
     console.log("Text with line breaks was shown first, all of it");
 
     // Saying yes runs the step and the request carries on.
@@ -429,6 +447,11 @@ const opened = [];
       bar,
       '$("approve").hidden && $("answer").textContent==="Moved on."',
     );
+    if (process.platform === "linux")
+      assert.ok(
+        sentKeys.some((sent) => sent.startsWith("key ")),
+        "an approved key press is recorded",
+      );
     console.log("Approval was given and the step ran");
 
     // Out of tokens: a clear message and a button to fix it.

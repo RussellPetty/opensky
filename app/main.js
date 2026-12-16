@@ -799,6 +799,8 @@ const heard = async () => {
 };
 // The request that had line breaks.
 let linesIn = -1;
+// The request whose whole text has not been shown yet, after a refused draft.
+let unshown = -1;
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time.
 async function act(steps, localOnly = false, said = "", spoken = null) {
@@ -812,11 +814,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const token = epoch;
   // Only what will run now is shown for approval. The rest waits for a new look.
   const all = validate(steps);
-  // Once a request has line breaks, carried out or not, all of its text is
-  // shown before it is typed. A draft in pieces is refused before anything is.
+  // Once a request has line breaks, carried out or not, everything it does is
+  // shown first, Enter included. A draft in pieces is refused before anything is.
   const pieces = !localOnly && draftInPieces(all);
   if (pieces || all.some(breaksLine)) linesIn = epoch;
-  if (pieces) return onePiece;
+  if (pieces) {
+    unshown = epoch;
+    return onePiece;
+  }
   steps = all.slice(0, beforeLooking(all));
   const waiting = steps.length < all.length;
   if (steps.some((s) => s.action === "speed")) {
@@ -853,7 +858,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     planned.some((step) => step.action !== "open");
   const broken =
     planned.some(breaksLine) ||
-    (linesIn === epoch && planned.some((s) => s.action === "type"));
+    (!localOnly && linesIn === epoch && planned.length > 0);
+  const whole = planned.some((s) => s.action === "type" && breaksLine(s));
   // A built-in command is for the window it was given in, also after a question.
   const origin = localOnly
     ? (spoken?.window ?? (broken ? await frontWindow() : undefined))
@@ -867,9 +873,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     restored = await approve(
       {
         said: String(said || ""),
-        warning: broken
-          ? "Line breaks are typed as Shift + Enter, and Enter with another key depends on the app. Most apps start a new line. A spreadsheet moves to another cell, a chat may send, and a notebook or terminal may run the line."
-          : "",
+        warning: [
+          broken &&
+            unshown === epoch &&
+            !whole &&
+            "This may be part of a longer text that you have not seen yet.",
+          planned.some(breaksLine) &&
+            "Line breaks are typed as Shift + Enter, and Enter with another key depends on the app. Most apps start a new line. A spreadsheet moves to another cell, a chat may send, and a notebook or terminal may run the line.",
+        ]
+          .filter(Boolean)
+          .join(" "),
         steps: planned.map(describe),
         marks: planned
           .map((step, i) => ({ step, number: String(i + 1) }))
@@ -883,6 +896,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       },
       token,
     );
+  if (whole) unshown = -1;
   // Input goes to the window in the screenshot or nowhere. If another one has
   // come to the front, the agent is told to look again.
   let expected = origin;

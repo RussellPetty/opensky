@@ -375,8 +375,15 @@ const breaksLine = (step) =>
 // A draft in pieces: a line break, in a text or pressed as a key, next to other
 // typing, or typing on after any kind of Enter. The person could not see the
 // whole text before the first part is typed, so it has to come as one text.
+// A single character pressed as a key is typing too.
+const writesText = (step) =>
+  step.action === "type" ||
+  (step.action === "press" &&
+    /^(?:shift\+)?(?:space|[^\s+])$/.test(
+      step.text.toLowerCase().replace(/\s/g, ""),
+    ));
 function draftInPieces(steps) {
-  const types = steps.flatMap((step, i) => (step.action === "type" ? [i] : []));
+  const types = steps.flatMap((step, i) => (writesText(step) ? [i] : []));
   if (!types.length) return false;
   if (types.length > 1 && types.some((i) => breaksLine(steps[i]))) return true;
   return steps.some((step, i) => {
@@ -387,7 +394,7 @@ function draftInPieces(steps) {
   });
 }
 const onePiece =
-  "Not done: the text came in pieces. Put a text with several lines in one type action, with the line breaks inside it. Do any formatting afterwards. To send or pick something, press Enter on its own after looking at the screen.";
+  "Not done: the text came in pieces. Put a text with several lines in one type action, with the line breaks inside it, and do any formatting afterwards. Fill in separate fields one at a time, each with its whole text. To send or pick something, press Enter on its own after looking at the screen.";
 const lookAgain =
   "Done up to there. The rest was not done, because the screen may have changed: look at it before continuing.";
 // Typed text as lines, to be joined by Shift+Enter: a plain Enter would send a
