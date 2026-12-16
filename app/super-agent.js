@@ -58,7 +58,7 @@ function asksSomething(said) {
     .replace(/(?<![\p{L}\d])'(?:[^']|(?<=\p{L})'(?=\p{L}))*'(?!\p{L})/gu, "X")
     // A control named in bold: I’ll click **Forgot password?**
     .replace(
-      /\b(I(?:['’]ll| will|['’]m)\b[^.!?\n]*?\b(?:click|press|open|tap|choos|select|hit)\w*(?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
+      /\b(I(?:['’]ll| will|['’]m)\b[^.!?\n—–]*?\b(?:click|press|open|tap|choos|select|hit)\w*(?: on)?(?: the)? )\*\*[^*\n]+\*\*/gi,
       "$1X",
     )
     .replace(/\]\([^)\s]*\)/g, "")
@@ -92,7 +92,9 @@ const together = (pieces) =>
         return (
           at >= 0 &&
           /(?:^|[.!?\n])\s*$/.test(later.slice(0, at)) &&
-          /^$|\s/.test(later.charAt(at + piece.length))
+          (/[.!?]$/.test(piece) ? /^$|\s/ : /^$|\n/).test(
+            later.charAt(at + piece.length),
+          )
         );
       };
       return !pieces.slice(i + 1).some(inside);
@@ -351,7 +353,7 @@ class SuperAgent {
           },
         );
       }
-      throw Error("Paused after 20 steps.");
+      throw Error("Paused after 20 rounds.");
     } catch (e) {
       if (turn.signal.aborted) return;
       if (e.paused && this.paused) this.paused(e.message);

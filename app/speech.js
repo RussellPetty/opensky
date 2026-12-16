@@ -58,9 +58,15 @@ class Speech {
   // so it is ignored until there has been a second of quiet.
   drop() {
     if (this.full) return;
-    const talking = this.active;
+    // Right after the last words more may follow, as in "Do not … press Enter".
+    const since = this.active
+      ? 0
+      : this.said
+        ? this.parts.length + PAUSE
+        : Infinity;
     this.reset();
-    this.full = talking;
+    this.full = since < 50;
+    this.quiet = this.full ? since : 0;
   }
   refuse() {
     this.reset();
@@ -91,6 +97,8 @@ class Speech {
       if (this.loud >= 4) {
         const prefix = this.parts;
         const said = this.said;
+        // The request itself goes on: only what it led to so far is called off.
+        this.said = null;
         this.start();
         if (said && said.length + prefix.length > 1500) return this.refuse();
         this.parts = said ? [...said, ...prefix] : prefix;

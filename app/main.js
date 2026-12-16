@@ -573,6 +573,8 @@ listen("recording", BAR, (_, id) => {
 listen("result", BAR, (_, id, value, error) => {
   const request = Number.isInteger(id) && requests.get(id);
   if (!request) return;
+  if (value == null && request.late)
+    return request.settle(null, notOpened, "", true);
   if (value == null && error === "refused" && !request.trouble)
     Object.assign(request, {
       trouble: screenProblem(process.platform, 0),
@@ -624,18 +626,34 @@ async function media(kind, arg) {
       img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
     return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
   }
+  if (kind === "record") return capture(kind, arg, 25000);
+  // Opening the screen again can hang, on a Mac most of all. Start it afresh
+  // once before giving up.
+  const token = epoch;
+  try {
+    return await capture(kind, arg, 5000);
+  } catch (e) {
+    if (!e.late || token !== epoch) throw e;
+    console.warn("The screen did not open. Trying again.");
+    ui("idle");
+    return capture(kind, arg, 15000);
+  }
+}
+const notOpened =
+  "Your screen didn’t open. Try again, or quit and reopen Viato Desktop.";
+function capture(kind, arg, patience) {
   return new Promise((resolve, reject) => {
     const id = ++requestId;
     const timer = setTimeout(
-      () => requests.get(id)?.settle(null, "Screen capture timed out."),
-      25000,
+      () => requests.get(id)?.settle(null, notOpened, "", true),
+      patience,
     );
     requests.set(id, {
       kind,
-      settle: (value, error, action) => {
+      settle: (value, error, action, late = false) => {
         clearTimeout(timer);
         requests.delete(id);
-        if (error) reject(Object.assign(Error(error), { action }));
+        if (error) reject(Object.assign(Error(error), { action, late }));
         else resolve(value);
       },
     });
@@ -827,9 +845,11 @@ let linesIn = -1;
 // The request where a text with line breaks was refused or put off. What comes
 // after may be only part of it, and there is no telling when it is complete.
 let held = -1;
-// Until when the screen may still be changing after a click or shortcut. Neither
-// the next step nor the next picture comes before that.
+// Until when another window may still come up after a click or shortcut: the next
+// step waits for that. And until when what is on the screen may still be changing
+// after anything at all was done: the next picture waits for that.
 let calmAt = 0;
+let drawnAt = 0;
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time. The work is simply done, the whole batch at once. Only
 // someone who turned on "Ask before it acts" is shown each part of it first.
@@ -1066,6 +1086,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
           type: "image/png",
         },
       );
+      await check();
       live?.begun();
       await during(
         clipboard.write([new ClipboardItem({ "image/png": image })]),
@@ -1243,6 +1264,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       (a === "type" && [...s.text].length === 1)
     )
       calmAt = Date.now() + 600;
+    if (a !== "move") drawnAt = Date.now() + 600;
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
@@ -1305,8 +1327,8 @@ function connect() {
       const token = epoch;
       prepare();
       await settled;
-      while (token === epoch && calmAt > Date.now())
-        await delay(Math.min(40, Math.max(1, calmAt - Date.now())));
+      while (token === epoch && drawnAt > Date.now())
+        await delay(Math.min(40, Math.max(1, drawnAt - Date.now())));
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
       // Questions still work without it; acting needs an answer (see act).
@@ -1613,10 +1635,21 @@ else
           callback(null);
         };
         try {
-          const sources = await desktopCapturer.getSources({
-            types: ["screen"],
-            thumbnailSize: { width: 0, height: 0 },
-          });
+          // The list of screens can fail to come. Until this is answered no
+          // other try can start, so it is given up in time for one.
+          let timer;
+          const sources = await Promise.race([
+            desktopCapturer.getSources({
+              types: ["screen"],
+              thumbnailSize: { width: 0, height: 0 },
+            }),
+            new Promise((resolve) => (timer = setTimeout(resolve, 4000))),
+          ]).finally(() => clearTimeout(timer));
+          if (!sources) {
+            for (const id of wanted)
+              if (requests.has(id)) requests.get(id).late = true;
+            return callback(null);
+          }
           const video =
             sources.find((s) => s.display_id === String(primary().id)) ||
             (sources.length === 1 ? sources[0] : null);

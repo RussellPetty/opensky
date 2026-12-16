@@ -451,6 +451,7 @@ test("stopping or typing lets go of what was said", async () => {
   quiet(20);
   await tick();
   client.interrupt();
+  quiet(50);
   loud(20);
   quiet(20);
   await tick();
@@ -524,6 +525,23 @@ test("taking over in the middle of a sentence lets go of all of it", async () =>
   quiet(20);
   await tick();
   loud(20); // "do not"
+  client.interrupt(); // a key was pressed
+  loud(20); // "press Enter"
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 1);
+  quiet(50);
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 2);
+});
+
+test("taking over in a short pause lets go of what follows too", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(20); // "do not"
+  quiet(25);
+  await tick();
   client.interrupt(); // a key was pressed
   loud(20); // "press Enter"
   quiet(20);
@@ -723,6 +741,7 @@ test("a reply that asks something is a question, whatever came with it", async (
     "Can I go ahead and click **Send?**",
     "Is it OK if I click **Send?**",
     "OK to click **Send?**",
+    "I’m ready — want me to click **Send?**",
     "The draft is ready. Click **Send?**",
     "Go ahead and click **Send?**",
     "The draft is ready — want me to click **Send?**",
@@ -836,7 +855,7 @@ test("a request stops after twenty steps", async () => {
   const { client, events, calls } = setup(replies);
   await client.ask("loop");
   assert.equal(calls.length, 20);
-  assert.match(events.at(-1)[1], /20 steps/);
+  assert.match(events.at(-1)[1], /20 rounds/);
 });
 
 test("speech is transcribed by Viato and a shortcut skips the agent", async () => {
