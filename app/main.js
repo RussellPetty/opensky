@@ -1190,6 +1190,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
         await arrive(from, a === "move" && i === frames);
+        // Hovering needs what is underneath to feel the pointer.
+        if (a === "move" && i === frames && visibility.park(last))
+          await delay(35);
         if (a === "move" && i === frames) live?.begun();
         if (frames > 1) await delay(12);
       }
@@ -1277,6 +1280,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     // picture may come before it. Only keys that just move about are quick.
     drawnAt = Date.now() + 600;
     if (!(a === "press" && movesAbout(s.text))) calmAt = drawnAt;
+    if (pointerInput) visibility.back();
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
@@ -1432,10 +1436,16 @@ function shrink(on) {
   const width = barWidth();
   bar.setBounds({
     ...bounds,
-    x: Math.round(bounds.x + (bounds.width - width) / 2),
+    x: across(bounds, width),
     width,
     ...(on ? { height: 60 } : {}),
   });
+}
+// Centered where it was, and never off the side of the screen.
+function across(bounds, width) {
+  const area = screen.getDisplayMatching(bounds).workArea;
+  const x = Math.round(bounds.x + (bounds.width - width) / 2);
+  return Math.max(area.x, Math.min(x, area.x + area.width - width));
 }
 listen("resize", BAR, (_, h) => {
   if (bar.isDestroyed() || typeof h !== "number" || !Number.isFinite(h)) return;
@@ -1446,7 +1456,7 @@ listen("resize", BAR, (_, h) => {
   const y = Math.max(area.y, Math.min(bounds.y, area.y + area.height - height));
   if (bounds.height !== height || bounds.y !== y || bounds.width !== width)
     bar.setBounds({
-      x: Math.round(bounds.x + (bounds.width - width) / 2),
+      x: across(bounds, width),
       y,
       width,
       height,

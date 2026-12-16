@@ -26,10 +26,10 @@ const isLoud = (data, floor = 0) => level(data) > Math.max(380, floor * 3);
 // Blocks are 20 ms. This much quiet ends what was said.
 const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
-const LEAD = 14;
+const LEAD = 40;
 const LATELY = 50;
 // The longest request: 30 seconds, and the quiet around it.
-const LONGEST = 1500 + LEAD + PAUSE;
+const LONGEST = 1530;
 // Speaking always cancels what is under way, at once. But until the request has
 // led to anything, it is not lost: what comes next is added to it, and all of
 // it is read again as one. So a breath in the middle of a sentence, a cough or
@@ -78,7 +78,7 @@ class Speech {
   refuse() {
     this.reset();
     this.full = true;
-    this.left = Infinity;
+    this.left = 250;
     this.tooLong?.();
   }
   push(bytes) {

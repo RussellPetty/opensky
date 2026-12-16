@@ -15,13 +15,13 @@ let voice = false,
   version = 0;
 const video = document.createElement("video");
 video.muted = true;
-new ResizeObserver(() =>
+const measure = () =>
   viato.send(
     "resize",
     document.querySelector("main").offsetHeight +
       (document.body.classList.contains("mini") ? 22 : 36),
-  ),
-).observe(document.querySelector("main"));
+  );
+new ResizeObserver(measure).observe(document.querySelector("main"));
 
 const actions = {
   signin: "Sign in",
@@ -263,7 +263,10 @@ async function beginVoice(automatic = false) {
     if (starting === mine) starting = null;
   }
 }
-addEventListener("pointerdown", () => viato.send("touched"));
+// Stop means stop, not pause: its own click says so.
+addEventListener("pointerdown", (event) => {
+  if (!event.target.closest?.("#stop")) viato.send("touched");
+});
 $("stop").onclick = () => viato.send("stop");
 document.onkeydown = (e) => {
   if (e.isComposing) return;
@@ -351,6 +354,8 @@ viato.on("ui", async (name, data) => {
       break;
     case "mini":
       document.body.classList.toggle("mini", data === true);
+      // Said even when the height is what it was: the window may not be.
+      requestAnimationFrame(measure);
       break;
     case "approve":
       approval(data);

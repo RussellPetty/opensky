@@ -34,6 +34,13 @@ class Visibility {
     this.win.hide();
     return true;
   }
+  // Back in sight after stepping aside for a click.
+  back() {
+    if (!this.shrink || !this.parked) return;
+    this.parked = false;
+    if (!this.win.isDestroyed() && !this.win.isVisible())
+      this.win.showInactive();
+  }
   restore() {
     if (this.small) {
       this.small = false;

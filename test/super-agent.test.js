@@ -444,7 +444,7 @@ test("once something was done, speaking starts a new request", async () => {
   loud(20);
   quiet(20);
   await tick();
-  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 14);
+  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 40);
 });
 
 test("stopping or typing lets go of what was said", async () => {
@@ -457,7 +457,7 @@ test("stopping or typing lets go of what was said", async () => {
   loud(20);
   quiet(20);
   await tick();
-  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 14);
+  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 40);
 });
 
 test("past 30 seconds nothing runs, and the rest is not a new request", async () => {
@@ -495,7 +495,7 @@ test("a request whose added part is cut off is refused", async () => {
   quiet(15);
   await tick();
   loud(740);
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 10; i++) {
     loud(3);
     quiet(1);
   }
@@ -655,7 +655,7 @@ test("what was heard during a request is gone once it is answered", async () => 
   loud(6);
   quiet(20);
   await tick();
-  assert.equal(log.heard[1].blocks, 14 + 2 + 15);
+  assert.equal(log.heard[1].blocks, 40 + 2 + 15);
 });
 
 test("a soft first word after taking over is kept", async () => {
@@ -666,7 +666,7 @@ test("a soft first word after taking over is kept", async () => {
   loud(20); // "press Enter"
   quiet(20);
   await tick();
-  assert.equal(log.heard[0].blocks, 14 + 16 + 15);
+  assert.equal(log.heard[0].blocks, 40 + 16 + 15);
 });
 
 test("speaking while an approval is open adds to the request", async () => {
@@ -758,6 +758,7 @@ test("only what is said again word for word is left out", async () => {
 test("a task that was called off is remembered for what comes next", async () => {
   let release;
   const { client, calls } = setup([
+    act([{ action: "scroll", dy: 100 }]),
     () => new Promise((resolve) => (release = resolve)),
     answer("Opened the other one."),
   ]);
@@ -767,9 +768,18 @@ test("a task that was called off is remembered for what comes next", async () =>
   release(answer("too late"));
   await first;
   await client.ask("no, the other one");
-  const sent = calls[1].body.messages;
+  const sent = calls[2].body.messages;
   assert.equal(sent[0].content, "open the first invoice");
   assert.match(sent[1].content, /stopped this before it was finished/);
+  // So is one the person stopped by taking over.
+  const taken = setup([act([{ action: "scroll", dy: 100 }])], {
+    act: async () => {
+      throw Object.assign(Error("Paused · You took control"), { paused: true });
+    },
+    paused() {},
+  });
+  await taken.client.ask("archive the first one");
+  assert.equal(taken.client.history.at(-2).content, "archive the first one");
 });
 
 test("a question mark in an address or in quotes is not a question", async () => {

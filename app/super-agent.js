@@ -174,8 +174,9 @@ class SuperAgent {
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
-    // Set once the agent has been asked: from then on there is a task under way.
+    // Set once something was done: from then on there is a task under way.
     let under = false;
+    let stopped = false;
     try {
       if (audio) {
         // Typing, or coming back to the bar, pauses while speech is read too.
@@ -229,7 +230,6 @@ class SuperAgent {
         ];
         messages.push({ role: "user", content });
         this.status("Thinking…");
-        under = true;
         const res = await this.request(
           this.origin + "/api/desktop/chat/completions",
           {
@@ -314,6 +314,7 @@ class SuperAgent {
           open.push(said);
           told.push(said);
         }
+        if (acts) under = true;
         const result = await this.act(
           steps,
           false,
@@ -362,13 +363,14 @@ class SuperAgent {
       throw Error("Paused after 20 rounds.");
     } catch (e) {
       if (turn.signal.aborted) return;
+      if (e.paused) stopped = true;
       if (e.paused && this.paused) {
         this.speech.drop();
         this.paused(e.message);
       } else this.fail(e.message, e.action);
     } finally {
       // Called off partway. What comes next may be about it: "no, the other one".
-      if (turn.signal.aborted && under && this.history.at(-2)?.content !== text)
+      if ((turn.signal.aborted || stopped) && under)
         this.history = [
           ...this.history,
           { role: "user", content: text },
