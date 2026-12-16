@@ -29,7 +29,13 @@ const {
   languageInstructions,
   whisperLanguage,
 } = require("./languages");
-const { LocalCommands, folders, programs, validate } = require("./commands");
+const {
+  LocalCommands,
+  folders,
+  programs,
+  validate,
+  staysPut,
+} = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
 const { page } = require("./origin");
@@ -467,7 +473,7 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
-  launching = false;
+  calledUp = false;
   submitted = 0;
   // A screenshot or recording still on its way is no longer wanted.
   for (const request of [...requests.values()])
@@ -773,12 +779,8 @@ async function approve(plan, token) {
 const sends = (step) =>
   ["move", "scroll", "press", "type"].includes(step.action) ||
   step.action.includes("click");
-const chordOf = (step) => step.text.toLowerCase().replace(/\s/g, "");
-// Shortcuts that bring up the system's own search box, whatever is in front.
-const launcher = (step) =>
-  step.action === "press" &&
-  /^(?:meta|(?:meta|primary|alt|ctrl)\+space|meta\+[rs])$/.test(chordOf(step));
-let launching = false;
+// A search box or dialog may be up, where Enter starts or opens something.
+let calledUp = false;
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
@@ -830,7 +832,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   const unsure =
     (!mac || systemPreferences.isTrustedAccessibilityClient(false)) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
-    planned.some((step) => sends(step) && !launcher(step));
+    planned.some((step) => step.action !== "open");
   if (unsure || (!localOnly && (config.confirm || said) && planned.length))
     restored = await approve(
       {
@@ -839,7 +841,12 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         marks: planned
           .map((step, i) => ({ step, number: String(i + 1) }))
           .filter(({ step }) => step.x != null),
-        scrolls: planned.some((s) => s.action === "scroll" && s.x == null),
+        // These mean "where the pointer was", so it is put back afterwards.
+        scrolls: planned.some(
+          (s) =>
+            s.x == null &&
+            (s.action === "scroll" || s.action.includes("click")),
+        ),
       },
       token,
     );
@@ -895,7 +902,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // The system moves the pointer a moment after it is asked to. Until then it
   // may still be where it was; anywhere else is the person's hand.
-  const arrive = async (from, origin = from) => {
+  const arrive = async (from, exact = false) => {
     for (let i = 0; ; i++) {
       const at = await cursor();
       if (token !== epoch) throw Error("Cancelled");
@@ -907,8 +914,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       )
         throw takeover();
       if (i === 12) {
-        const stuck = [from, origin].some((p) => at.x === p.x && at.y === p.y);
-        if (stuck || movedDuringAction(mode, last, at))
+        const stuck = at.x === from.x && at.y === from.y;
+        if (exact || stuck || movedDuringAction(mode, last, at))
           throw takeover("Paused · The pointer didn’t move");
         return;
       }
@@ -922,16 +929,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   // before looking.
   const plan = validate(steps);
   const starts = (step) => {
-    if (step.action === "open") return true;
-    if (launcher(step)) return (launching = true);
-    // The Enter that picks something in the search box starts it.
-    const picked =
-      launching && step.action === "press" && chordOf(step) === "enter";
-    if (picked) launching = false;
+    if (token !== epoch) throw Error("Cancelled");
+    if (step.action !== "press") return false;
+    if (!staysPut(step.text)) return (calledUp = true);
+    const key = step.text.trim().toLowerCase();
+    const picked = calledUp && key === "enter";
+    if (picked || key === "escape") calledUp = false;
     return picked;
   };
   const lookFirst =
-    "Started it. The steps after that were not done: look at the new screen before continuing.";
+    "Done up to there. Something new may be opening, so the steps after that were not done: look at the new screen before continuing.";
   for (const [index, s] of plan.entries()) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
@@ -1013,7 +1020,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         await driver.move(
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
-        await arrive(from, start);
+        await arrive(from, i === frames);
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);

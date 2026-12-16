@@ -22,3 +22,42 @@ test("reject malformed actions before executing a batch", () => {
     assert.throws(() => validate([{ action: "click" }, step]));
   validate([local("screenshot"), local("record 3")]);
 });
+
+test("only shortcuts that stay in their window may be followed by more input", () => {
+  const { staysPut } = require("../app/commands");
+  for (const platform of ["darwin", "win32", "linux"]) {
+    for (const keys of [
+      "enter",
+      "tab",
+      "shift+tab",
+      "primary+a",
+      "primary+c",
+      "primary+v",
+      "primary+shift+z",
+      "ctrl+tab",
+    ])
+      assert.equal(staysPut(keys, platform), true, platform + " " + keys);
+    // Search boxes, menus, app switchers, dialogs and new windows.
+    for (const keys of [
+      "meta",
+      "meta+space",
+      "primary+space",
+      "ctrl+escape",
+      "ctrl+space",
+      "alt+tab",
+      "alt+f",
+      "alt+meta+space",
+      "primary+n",
+      "primary+o",
+      "primary+s",
+      "primary+p",
+      "primary+w",
+      "primary+k",
+    ])
+      assert.equal(staysPut(keys, platform), false, platform + " " + keys);
+  }
+  for (const keys of ["meta+q", "meta+s", "meta+r", "meta+a", "meta+v"])
+    assert.equal(staysPut(keys, "win32"), false, keys);
+  assert.equal(staysPut("meta+a", "darwin"), true);
+  assert.equal(staysPut("meta+tab", "darwin"), false);
+});

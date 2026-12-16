@@ -329,7 +329,33 @@ function validate(steps) {
   }
   return steps;
 }
+// Whether a shortcut stays in the window it was pressed in, so that more input
+// may follow straight away. Only plain keys and well-known editing and tab
+// shortcuts do. Anything else may call up a search box, a dialog or another
+// window, and that can take a moment to appear.
+function staysPut(value, platform = process.platform) {
+  const keys = value
+    .toLowerCase()
+    .split("+")
+    .map((key) => key.trim());
+  const key = keys.pop();
+  const main =
+    platform === "darwin" ? ["primary", "meta"] : ["primary", "ctrl"];
+  const held = keys.filter((name) => name !== "shift");
+  if (["primary", "ctrl", "alt", "meta"].includes(key)) return false;
+  if (!held.length) return true;
+  if (!held.every((name) => main.includes(name)))
+    return held.every((name) => name === "ctrl") && key === "tab";
+  return (
+    /^[acvxzybiuflt0-9=-]$/.test(key) ||
+    ["left", "right", "up", "down", "home", "end"].includes(key) ||
+    ["backspace", "delete"].includes(key) ||
+    (key === "tab" && platform !== "darwin")
+  );
+}
+
 module.exports = {
+  staysPut,
   local,
   LocalCommands,
   programs,

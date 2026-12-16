@@ -202,7 +202,7 @@ class SuperAgent {
           this.history = [
             ...this.history,
             { role: "user", content: text },
-            { role: "assistant", content: full.slice(0, 4000) },
+            { role: "assistant", content: full.slice(-4000) },
           ].slice(-8);
           this.done(full);
           return;
