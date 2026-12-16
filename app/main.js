@@ -844,15 +844,16 @@ async function approve(plan, token) {
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
-  // Said with the bar in front: it is meant for what is underneath.
-  if (ownFocus()) await release(epoch);
-  away = !ownFocus();
+  // Said with the bar in front: it is meant for whatever is underneath once
+  // the bar has stepped back, which only happens if there is a command.
+  const own = ownFocus();
+  away = !own;
   // Read together, and once: a window that answers later may be another one.
   const [pointer, window] = await Promise.all([
     cursor(),
     frontWindowNow().catch(() => ""),
   ]);
-  return { pointer, window: window || "unknown" };
+  return { pointer, window: own ? null : window || "unknown" };
 };
 // The request that had line breaks.
 let linesIn = -1;

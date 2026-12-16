@@ -625,7 +625,11 @@ test("after a takeover in a noisy room, speech is heard again in time", async ()
   await tick();
   assert.equal(log.heard.length, 0);
   quiet(10); // two seconds are up
-  loud(20);
+  loud(20); // but the sentence goes on: "… press Enter"
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 0);
+  loud(20); // after a pause, something new
   quiet(20);
   await tick();
   // Heard again, and without a word of what was ignored.

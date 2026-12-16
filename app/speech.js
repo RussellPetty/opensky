@@ -95,7 +95,9 @@ class Speech {
       this.quiet = loud ? 0 : this.quiet + 1;
       // A soft first word may already be under way when the second is over.
       this.parts = [...this.parts, data].slice(-LEAD);
-      if (this.quiet < 50 && --this.left > 0) return;
+      // A second of quiet ends it. When that does not come, a pause does, once
+      // time is up: never in the middle of the sentence that was called off.
+      if (this.quiet < 50 && (--this.left > 0 || this.quiet < PAUSE)) return;
       // Given up without the quiet: none of what was ignored is kept.
       const lead = this.quiet < 50 ? [] : this.parts;
       this.reset();
