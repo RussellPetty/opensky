@@ -357,9 +357,25 @@ function position(height) {
     height,
   });
 }
+// The window to hand the keyboard back to (Windows). Never one of ours: right
+// after setup, the setup window just hidden can still count as in front.
+function noteFront() {
+  const front = driver.active?.();
+  if (!front) return;
+  const address = BigInt(require("koffi").address(front));
+  const ours = BrowserWindow.getAllWindows().some((win) => {
+    const handle = win.getNativeWindowHandle();
+    return (
+      (handle.length === 8
+        ? handle.readBigUInt64LE()
+        : BigInt(handle.readUInt32LE())) === address
+    );
+  });
+  if (!ours) previous = front;
+}
 function show() {
   if (visibility) visibility.parked = false;
-  if (!bar.isFocused()) previous = driver.active?.();
+  if (!bar.isFocused()) noteFront();
   bar.show();
   bar.focus();
   ui("focus");
@@ -367,7 +383,9 @@ function show() {
 }
 // Any window of ours that would receive keys, the bar or Settings.
 const ownFocus = () =>
-  [bar, panel].some((win) => win && !win.isDestroyed() && win.isFocused());
+  [bar, panel].some(
+    (win) => win && !win.isDestroyed() && win.isVisible() && win.isFocused(),
+  );
 // Hand the keyboard back to the app the person was using. Cancelled work must
 // not move the focus or hide anything, so the request is checked at each wait.
 let away = false;
@@ -1380,7 +1398,7 @@ else
     position(96);
     if (process.platform === "win32")
       setInterval(() => {
-        if (!bar.isFocused()) previous = driver.active();
+        if (!bar.isFocused()) noteFront();
       }, 200).unref();
     // Until setup is finished, every entry point leads to the welcome window.
     const open = () => (settings().onboarded ? show() : openPanel("welcome"));

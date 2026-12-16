@@ -148,20 +148,22 @@ const opened = [];
     // look at the same window has to give the same answer.
     const { execFileSync } = require("node:child_process");
     const front = () => require("../app/native").front();
-    execFileSync("/usr/bin/open", ["-a", "TextEdit"]);
-    execFileSync("/usr/bin/open", ["-a", "Finder", "/"]);
-    await wait(2500);
-    const first = front();
+    const letters = ["one", "two"].map((name) => {
+      const file = path.join(dir, name + ".txt");
+      fs.writeFileSync(file, name);
+      return file;
+    });
+    const look = async (file) => {
+      execFileSync("/usr/bin/open", ["-a", "TextEdit", file]);
+      await wait(3000);
+      return front();
+    };
+    const first = await look(letters[0]);
     assert.match(first, allowed ? /^\d+:\d+$/ : /^\d+:-$/);
     assert.equal(front(), first);
     if (allowed) {
-      execFileSync(
-        "/usr/bin/osascript",
-        ["-e", 'tell application "Finder" to make new Finder window'],
-        { timeout: 20000 },
-      );
-      await wait(1500);
-      const second = front();
+      const second = await look(letters[1]);
+      console.log("Two windows of one app:", first, second);
       assert.equal(second.split(":")[0], first.split(":")[0]);
       assert.notEqual(second, first);
     }
@@ -172,16 +174,15 @@ const opened = [];
     await run(bar, "input.focus()");
     bar.focus();
     await wait(300);
-    console.log("Before the command: bar focused", bar.isFocused());
+    const focused = () =>
+      BrowserWindow.getAllWindows()
+        .filter((w) => w.isFocused())
+        .map((w) => w.webContents.getURL().split("/").at(-1));
+    console.log("Before the command: focused", focused());
     await run(bar, 'input.value="scroll down"; $("command").requestSubmit()');
     await wait(1500);
     const said = await run(bar, '$("answer").textContent');
-    console.log(
-      "After the command: bar focused",
-      bar.isFocused(),
-      "| said:",
-      said,
-    );
+    console.log("After the command: focused", focused(), "| said:", said);
     if (allowed) assert.equal(said, "Done");
     else assert.match(said, /Allow Accessibility/);
     assert.equal(bar.isFocused(), false);
