@@ -71,7 +71,21 @@ function quartz() {
     post(0, e);
     release(e);
   };
+  // Which app is in front. Objective-C calls need one signature per shape.
+  ffi.load("/System/Library/Frameworks/AppKit.framework/AppKit");
+  const objc = ffi.load("/usr/lib/libobjc.A.dylib");
+  const named = objc.func("void *objc_getClass(const char *)");
+  const selector = objc.func("void *sel_registerName(const char *)");
+  const object = objc.func("objc_msgSend", "void *", ["void *", "void *"]);
+  const integer = objc.func("objc_msgSend", "int", ["void *", "void *"]);
+  const workspace = object(named("NSWorkspace"), selector("sharedWorkspace"));
+  const frontmost = selector("frontmostApplication");
+  const processId = selector("processIdentifier");
   return {
+    front() {
+      const app = object(workspace, frontmost);
+      return app ? integer(app, processId) : 0;
+    },
     typing: () => idle(1, 10) < 0.032,
     move: (p) => emit(mouse(null, 5, p, 0)),
     click(p, button, count) {

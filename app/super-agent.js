@@ -109,13 +109,17 @@ class SuperAgent {
     this.turn = turn;
     try {
       if (audio) {
+        // Typing, or coming back to the bar, pauses while speech is read too.
+        this.arm();
+        const heard = (await this.heard?.()) ?? true;
+        if (turn.signal.aborted) return;
         this.status("Listening…");
         text = await this.speech.transcript(audio, turn.signal, pending);
         if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
         const step = this.shortcuts.match(text, this.language);
         if (step) {
-          const result = await this.act(validate([step]), true, "", true);
+          const result = await this.act(validate([step]), true, "", heard);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);
           this.done(result || "Done · " + text);

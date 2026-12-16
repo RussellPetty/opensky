@@ -14,7 +14,7 @@ Viato Desktop can click and type in apps with your desktop permissions. A model 
 
 Keep private windows closed and watch each action. For anything that matters, turn **Ask before it acts** on.
 
-**Stop is in the bar and in the tray menu.** Moving the mouse, typing, or pressing Esc pauses the agent. The bar steps out of the way while the agent looks at the screen, and Esc is unavailable if another app has claimed it; the tray menu always has Stop. Stop cancels pending work; it cannot undo a click or keystroke that already reached an app, and on Linux a piece of text already handed to the system (up to 60 characters) finishes typing. On Omarchy, set up the [stop shortcut](docs/linux.md) first.
+**Stop is in the bar and in the tray menu.** Pressing Esc or returning to the bar pauses the agent at any time. Moving the mouse pauses it while it acts, not while it is only thinking. Typing pauses it on macOS and Windows; Linux does not report keys. The bar steps out of the way while the agent looks at the screen, and Esc is unavailable if another app has claimed it; the tray menu always has Stop. Stop cancels pending work; it cannot undo a click or keystroke that already reached an app, and on Linux a piece of text already handed to the system (up to 60 characters) finishes typing. On Omarchy, set up the [stop shortcut](docs/linux.md) first.
 
 **Voice.** While listening is on, anything the microphone picks up that sounds like speech is treated as a request, including a voice on a call or a video. Speech that matches a built-in command runs it. Use voice where that is acceptable, and press Stop when it is not.
 

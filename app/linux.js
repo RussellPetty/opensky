@@ -114,6 +114,13 @@ function linux(env = process.env, exec = run) {
     async release() {
       if (hypr) await dispatch("hl.dsp.focus({ last = true })");
     },
+    // Hyprland's window in front. An empty desktop is an answer too.
+    async front() {
+      const { address } = JSON.parse(
+        await exec("hyprctl", ["-j", "activewindow"]),
+      );
+      return address ? String(address) : "none";
+    },
     async cursor() {
       const { x, y } = JSON.parse(await exec("hyprctl", ["-j", "cursorpos"]));
       if (!Number.isFinite(x) || !Number.isFinite(y))

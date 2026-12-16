@@ -19,7 +19,8 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## Staying in control
 
-- Move the mouse while it is clicking and typing, start typing yourself, or press <kbd>Esc</kbd>, and the agent pauses. Moving the mouse while it is only thinking is fine. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
+- Press <kbd>Esc</kbd> or click the bar at any time and the agent pauses. Moving the mouse also pauses it while it is clicking and typing, but not while it is only thinking. Typing yourself pauses it on macOS and Windows; Linux does not tell apps about keys, so use <kbd>Esc</kbd> there.
+- If you switch to another window while it is thinking, it looks again before it does anything. On a Mac it can tell apps apart, but not two windows of the same app. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
 - **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
 - Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes and approve it first. On Windows and Linux X11, if a different window has come to the front, the agent looks again instead of acting on it.
 - Whenever the agent explains what it is about to do while doing it, for example before sending, buying or deleting, the app stops and asks you, whatever that setting says.
@@ -29,17 +30,17 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and the command then runs on your computer without involving the agent.
 
-| Command | What happens |
-| --- | --- |
-| `open calculator` · `open downloads` · `open browser` | Opens an app or folder. |
-| `scroll down` · `scroll up 400` · `a little more` | Scrolls under the pointer. |
-| `next tab` · `zoom in` · `bold the selection` | Sends the matching shortcut. |
-| `type Hello` | Types `Hello` into the active app. |
-| `press primary+a` | Sends Command+A on Mac, Ctrl+A elsewhere. |
-| `label Look here` | Shows a temporary label on screen. |
-| `screenshot` | Copies the screen to the clipboard. |
-| `record 3` | Saves a short silent video. |
-| `go faster` · `normal speed` | Turns Fast mode on or off. |
+| Command                                               | What happens                              |
+| ----------------------------------------------------- | ----------------------------------------- |
+| `open calculator` · `open downloads` · `open browser` | Opens an app or folder.                   |
+| `scroll down` · `scroll up 400` · `a little more`     | Scrolls under the pointer.                |
+| `next tab` · `zoom in` · `bold the selection`         | Sends the matching shortcut.              |
+| `type Hello`                                          | Types `Hello` into the active app.        |
+| `press primary+a`                                     | Sends Command+A on Mac, Ctrl+A elsewhere. |
+| `label Look here`                                     | Shows a temporary label on screen.        |
+| `screenshot`                                          | Copies the screen to the clipboard.       |
+| `record 3`                                            | Saves a short silent video.               |
+| `go faster` · `normal speed`                          | Turns Fast mode on or off.                |
 
 `a little more` only repeats a scroll made in the last 15 seconds. At any other time it is sent to the agent like any other request.
 
@@ -64,11 +65,11 @@ Signing out clears your custom instructions and setup from this computer, so the
 
 ## Platform notes
 
-| Desktop | Notes |
-| --- | --- |
-| macOS (Apple Silicon) | Allow **Accessibility** and **Screen Recording** when asked, then reopen the app. |
-| Windows (x64) | Works with standard apps. Windows protects elevated windows, so the agent can't control those. |
-| Linux (x64) | X11 with `xdotool`, or Omarchy with Hyprland (experimental, one display). [Linux setup](docs/linux.md). |
+| Desktop               | Notes                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| macOS (Apple Silicon) | Allow **Accessibility** and **Screen Recording** when asked, then reopen the app.                       |
+| Windows (x64)         | Works with standard apps. Windows protects elevated windows, so the agent can't control those.          |
+| Linux (x64)           | X11 with `xdotool`, or Omarchy with Hyprland (experimental, one display). [Linux setup](docs/linux.md). |
 
 Your sign-in is kept in the app's preferences file, encrypted by your operating system for your user account (Keychain on Mac, DPAPI on Windows, Secret Service or KWallet on Linux). On Linux that key store must be unlocked. This protects the key from other users of the computer, not from other software running as you.
 
@@ -83,14 +84,14 @@ npm ci
 npm start
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `npm start` | Run the app. |
-| `npm test` | Unit tests. |
-| `npm run smoke` | Launch the real app against a stand-in Viato server and walk through setup, a request and sign-out. |
-| `npm run mock` | Run the stand-in server on its own. Start the app with `VIATO_ORIGIN=http://127.0.0.1:8787` to use it. No real account or tokens are involved. |
-| `npm run check` | Formatting and tests. |
-| `npm run dist` | Build installers for the current platform. |
+| Command         | Purpose                                                                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm start`     | Run the app.                                                                                                                                   |
+| `npm test`      | Unit tests.                                                                                                                                    |
+| `npm run smoke` | Launch the real app against a stand-in Viato server and walk through setup, a request and sign-out.                                            |
+| `npm run mock`  | Run the stand-in server on its own. Start the app with `VIATO_ORIGIN=http://127.0.0.1:8787` to use it. No real account or tokens are involved. |
+| `npm run check` | Formatting and tests.                                                                                                                          |
+| `npm run dist`  | Build installers for the current platform.                                                                                                     |
 
 Installers for all three platforms are built by the [release workflow](.github/workflows/release.yml) when a version tag is pushed. Signing and notarization need your own Apple and Windows certificates; see [CONTRIBUTING.md](CONTRIBUTING.md#releases).
 

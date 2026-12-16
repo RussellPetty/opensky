@@ -140,6 +140,12 @@ const opened = [];
 
   // Right after setup the app's own window was in front. A command must still
   // hand the keyboard back instead of reading that as the person taking over.
+  if (process.platform === "darwin") {
+    // The check that input only reaches the app in the screenshot needs this.
+    const front = require("../app/native").front();
+    assert.ok(Number.isInteger(front) && front > 0, "front app: " + front);
+    console.log("The app in front is known", front === process.pid);
+  }
   if (process.platform !== "linux") {
     const { app: electronApp } = require("electron");
     await run(bar, "input.focus()");
@@ -155,7 +161,8 @@ const opened = [];
       "| said:",
       said,
     );
-    assert.doesNotMatch(said, /took control/);
+    assert.equal(said, "Done");
+    assert.equal(bar.isFocused(), false);
     console.log("A command after setup was not mistaken for taking over");
   }
 
@@ -209,25 +216,43 @@ const opened = [];
     console.log("Fast mode switched by command");
 
     // Moving the mouse while the agent is only thinking is not taking over.
-    server.state.delay = 1500;
-    server.state.script.push("Still here.");
-    await run(
-      bar,
-      'input.value="Think about it"; $("command").requestSubmit()',
-    );
-    await wait(700);
-    for (const x of [300, 500, 700]) {
-      require("node:child_process").execFileSync("xdotool", [
-        "mousemove",
-        String(x),
-        "600",
-      ]);
-      await wait(120);
+    // Coming back to the bar is.
+    if (process.platform === "linux") {
+      server.state.delay = 1500;
+      server.state.script.push("Still here.");
+      await run(
+        bar,
+        'input.value="Think about it"; $("command").requestSubmit()',
+      );
+      await wait(700);
+      for (const x of [300, 500, 700]) {
+        require("node:child_process").execFileSync("xdotool", [
+          "mousemove",
+          String(x),
+          "600",
+        ]);
+        await wait(120);
+      }
+      await until(
+        bar,
+        '/Still here|took control/.test($("answer").textContent)',
+      );
+      assert.equal(await run(bar, '$("answer").textContent'), "Still here.");
+      server.state.delay = 0;
+      console.log("Moving the mouse while it thinks is fine");
+      server.state.delay = 1500;
+      server.state.script.push("Too late.");
+      await run(bar, 'input.value="Think again"; $("command").requestSubmit()');
+      await wait(700);
+      bar.show();
+      bar.focus();
+      await until(bar, '$("answer").textContent==="Paused"');
+      await wait(1500);
+      assert.equal(await run(bar, '$("answer").textContent'), "Paused");
+      server.state.delay = 0;
+      server.state.script.length = 0;
+      console.log("Coming back to the bar pauses it");
     }
-    await until(bar, '/Still here|took control/.test($("answer").textContent)');
-    assert.equal(await run(bar, '$("answer").textContent'), "Still here.");
-    server.state.delay = 0;
-    console.log("Moving the mouse while it thinks is fine");
 
     // When the agent explains itself while acting, nothing happens until
     // the person says yes. Saying no ends the request with nothing changed.
