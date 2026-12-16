@@ -71,15 +71,11 @@ class Speech {
     const since = this.active ? 0 : this.silence;
     this.reset();
     this.full = since < 50;
-    // Not for ever: in a noisy room a second of quiet may never come.
-    this.left = 100;
     this.quiet = this.full ? since : 0;
   }
   refuse() {
     this.reset();
     this.full = true;
-    // Longer than after a takeover: the person may still be dictating.
-    this.left = 500;
     this.tooLong?.();
   }
   push(bytes) {
@@ -95,11 +91,10 @@ class Speech {
       this.quiet = loud ? 0 : this.quiet + 1;
       // A soft first word may already be under way when the second is over.
       this.parts = [...this.parts, data].slice(-LEAD);
-      // A second of quiet ends it. When that does not come, a pause does, once
-      // time is up: never in the middle of the sentence that was called off.
-      if (this.quiet < 50 && (--this.left > 0 || this.quiet < PAUSE)) return;
-      // Given up without the quiet: none of what was ignored is kept.
-      const lead = this.quiet < 50 ? [] : this.parts;
+      // Only a second of quiet ends it: anything shorter can be a breath in
+      // the middle of the sentence that was called off.
+      if (this.quiet < 50) return;
+      const lead = this.parts;
       this.reset();
       this.parts = lead;
       return;

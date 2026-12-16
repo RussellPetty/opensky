@@ -935,7 +935,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       (!localOnly && linesIn === epoch && planned.length > 0));
   // A built-in command is for the window it was given in, also after a question.
   const origin = localOnly
-    ? (spoken?.window ?? (broken ? await frontWindow() : undefined))
+    ? (spoken?.window ??
+      // Asked about with the bar in front: it is for what is underneath.
+      (broken ? (await release(epoch), await frontWindow()) : undefined))
     : seenWindow;
   if (token !== epoch) throw Error("Cancelled");
   if (unsure || broken || (config.confirm && !localOnly && planned.length))
@@ -1091,6 +1093,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "copy_region") {
       if (!localOnly && drawnAt > Date.now()) await rest(drawnAt - Date.now());
+      // The bar had the keyboard when this was asked for: out of the picture now.
+      if (visibility.park()) await delay(55);
       const data = await during(media("crop", s));
       await check();
       if (await moved()) return switched(stoppedEarly);
@@ -1112,6 +1116,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "record") {
       if (!localOnly) await check();
+      if (visibility.park()) await delay(55);
       if (token !== epoch) throw Error("Cancelled");
       // begun() is called when the recording has really started.
       const work = media("record", s.seconds);

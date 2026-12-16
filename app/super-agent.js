@@ -171,11 +171,12 @@ class SuperAgent {
   // `resumed` is set when the request was added to after a pause. What was added
   // may be a correction, so it is for the agent to understand, never a shortcut.
   async ask(text, audio, resumed = false) {
+    this.note();
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
     // Marked once something was really done: from then on a task is under way.
-    const task = (this.task = { under: false });
+    const job = (this.task = { under: false, text });
     let stopped = false;
     try {
       if (audio) {
@@ -185,6 +186,7 @@ class SuperAgent {
         if (turn.signal.aborted) return;
         this.status("Listening…");
         text = await this.transcribe(audio, turn.signal);
+        job.text = text;
         if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
         if (resumed) this.shortcuts.reset();
@@ -368,23 +370,32 @@ class SuperAgent {
         this.paused(e.message);
       } else this.fail(e.message, e.action);
     } finally {
-      // Called off partway. What comes next may be about it: "no, the other one".
-      if ((turn.signal.aborted || stopped) && task.under)
-        this.history = [
-          ...this.history,
-          { role: "user", content: text },
-          {
-            role: "assistant",
-            content: "(The user stopped this before it was finished.)",
-          },
-        ].slice(-8);
+      if (stopped) this.note(job);
+      // Finished, or noted already: nothing of it is left to call off.
+      if (this.task === job) this.task = null;
       if (this.turn === turn) {
         this.turn = null;
         this.speech.settle();
       }
     }
   }
+  // A task called off partway is kept in mind, at once: what comes next may be
+  // about it ("no, the other one").
+  note(task = this.task) {
+    if (task === this.task) this.task = null;
+    if (!task?.under || !task.text || task.noted) return;
+    task.noted = true;
+    this.history = [
+      ...this.history,
+      { role: "user", content: task.text },
+      {
+        role: "assistant",
+        content: "(The user stopped this before it was finished.)",
+      },
+    ].slice(-8);
+  }
   interrupt() {
+    this.note();
     this.turn?.abort();
     this.speech.drop();
     this.cancel();

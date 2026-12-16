@@ -613,30 +613,6 @@ test("a steady hum is not speech, and what stands out from it is", async () => {
   assert.equal(log.heard.length, before + 1);
 });
 
-test("after a takeover in a noisy room, speech is heard again in time", async () => {
-  const { client, log, loud, quiet, tick } = talk();
-  loud(20);
-  client.interrupt();
-  for (let i = 0; i < 8; i++) {
-    loud(2); // never a whole second of quiet
-    quiet(10);
-  }
-  loud(4); // "click", the end of what was called off
-  await tick();
-  assert.equal(log.heard.length, 0);
-  quiet(10); // two seconds are up
-  loud(20); // but the sentence goes on: "… press Enter"
-  quiet(20);
-  await tick();
-  assert.equal(log.heard.length, 0);
-  loud(20); // after a pause, something new
-  quiet(20);
-  await tick();
-  // Heard again, and without a word of what was ignored.
-  assert.equal(log.heard.length, 1);
-  assert.ok(log.heard[0].blocks <= 20 + 15 + 10);
-});
-
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);
@@ -794,6 +770,29 @@ test("a task that was called off is remembered for what comes next", async () =>
   });
   await taken.client.ask("archive the first one");
   assert.equal(taken.client.history.at(-2).content, "archive the first one");
+});
+
+test("a finished task is not noted as called off, and a correction sees the one that was", async () => {
+  const { client, calls } = setup(
+    [
+      act([{ action: "scroll", dy: 100 }]),
+      answer("Done."),
+      act([{ action: "scroll", dy: 100 }]),
+      () => new Promise(() => {}),
+      answer("ok"),
+    ],
+    { act: async () => (client.begun(), "") },
+  );
+  await client.ask("scroll a bit");
+  client.interrupt();
+  assert.equal(client.history.length, 2);
+  client.ask("open the first invoice");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  // The next request starts at once, without waiting for the old one to end.
+  await client.ask("no, the other one");
+  const sent = calls.at(-1).body.messages;
+  assert.equal(sent.at(-3).content, "open the first invoice");
+  assert.match(sent.at(-2).content, /stopped this before it was finished/);
 });
 
 test("a question mark in an address or in quotes is not a question", async () => {
