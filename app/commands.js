@@ -340,6 +340,9 @@ function staysPut(value, platform = process.platform) {
     value.toLowerCase().replace(/\s/g, ""),
   );
 }
+// Tab, arrows and the like, without any letter or shortcut.
+const movesAbout = (value) =>
+  staysPut(value) && !/(?:primary|ctrl|meta|alt)/i.test(value);
 // How many of these steps may run before looking at the screen again. The rule:
 // one decisive action, then look. Opening an app, a key that is not plain
 // editing, or a click can lead somewhere else than expected. After a click,
@@ -408,6 +411,7 @@ const typedLines = (text) =>
     .split(/\r\n|[\r\n\u2028\u2029]/)
     .map((line) => line.replace(/[\u0000-\u001f\u007f]/g, ""));
 module.exports = {
+  movesAbout,
   staysPut,
   beforeLooking,
   lookAgain,

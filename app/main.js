@@ -35,7 +35,7 @@ const {
   programs,
   validate,
   beforeLooking,
-  staysPut,
+  movesAbout,
   lookAgain,
   typedLines,
   breaksLine,
@@ -1151,7 +1151,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
       drawnAt = Date.now() + 600;
       const next = steps[steps.indexOf(s) + 1];
-      if (next && next.action !== "open") return lookAgain;
+      if (next && next.action !== "open") {
+        // Waiting was asked for, so it is done before looking.
+        for (const { action } of steps.slice(steps.indexOf(s) + 1)) {
+          if (action !== "wait") break;
+          await rest(400);
+        }
+        return lookAgain;
+      }
       await rest(220);
       continue;
     }
@@ -1265,19 +1272,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         }
       }
     }
-    // A click or shortcut may bring up a search box or another window. That
-    // takes a moment, and nothing may go to the one before it meanwhile.
-    if (
-      a.includes("click") ||
-      // Every shortcut: cut, copy and paste take a moment as well.
-      (a === "press" &&
-        (!staysPut(s.text, process.platform) ||
-          /(?:primary|ctrl|meta|alt)\s*\+/i.test(s.text))) ||
-      // One character on its own is often a shortcut too.
-      (a === "type" && [...s.text].length === 1)
-    )
-      calmAt = Date.now() + 600;
+    // Whatever was done may bring up a search box, a list of suggestions or
+    // another window. That takes a moment, and neither the next step nor the next
+    // picture may come before it. Only keys that just move about are quick.
     drawnAt = Date.now() + 600;
+    if (!(a === "press" && movesAbout(s.text))) calmAt = drawnAt;
     if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;

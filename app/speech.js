@@ -100,6 +100,7 @@ class Speech {
         const said = this.said;
         // The request itself goes on: only what it led to so far is called off.
         this.said = null;
+        this.silence = 0;
         this.starting = true;
         this.start();
         this.starting = false;

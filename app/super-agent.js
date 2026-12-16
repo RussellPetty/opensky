@@ -74,9 +74,10 @@ function asksSomething(said) {
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
     // However it ends: what begins like this asks for a yes.
-    /\breply yes\b|(?:^|[.!?:\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i)\b/i.test(
+    /(?:^|[.!?:\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i)\b/i.test(
       words,
     ) ||
+    /(?:^|[.!?:\n]\s*)(?:reply|say|type) ["“'‘]?(?:yes|ok)\b/i.test(said) ||
     /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
       words,
     )

@@ -539,7 +539,7 @@ test("taking over in the middle of a sentence lets go of all of it", async () =>
 
 test("taking over in a short pause lets go of what follows too", async () => {
   const { client, log, loud, quiet, tick } = talk();
-  loud(20); // "do not"
+  loud(4); // "don't", as short as it gets
   quiet(25);
   await tick();
   client.interrupt(); // a key was pressed
@@ -728,6 +728,7 @@ test("a question mark in an address or in quotes is not a question", async () =>
     "I’ll click the **?** icon to open Help.",
     "I’ll click **Forgot password?**.",
     "Ready to go. I’ll send it now.",
+    "I’ll reply yes to Sam now.",
     "I’ll click the Forgot password? link.",
     "I’ll type 'Would you like to join us?' into the draft.",
     "I’ll type 'Can I borrow Sam's laptop?' in your message.",
@@ -780,6 +781,7 @@ test("a reply that asks something is a question, whatever came with it", async (
     "I’m ready — want me to click **Send?**",
     "I’m ready: want me to click **Send?**",
     "Send it now? reply yes to send or no to cancel.",
+    "Send it now? reply “yes” to send or “no” to cancel.",
     "The draft is ready. Click **Send?**",
     "Go ahead and click **Send?**",
     "The draft is ready — want me to click **Send?**",
