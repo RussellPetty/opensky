@@ -34,7 +34,7 @@ test("only shortcuts that stay in their window may be followed by more input", (
       "primary+c",
       "primary+v",
       "primary+shift+z",
-      "ctrl+tab",
+      "primary+shift+left",
     ])
       assert.equal(staysPut(keys, platform), true, platform + " " + keys);
     // Search boxes, menus, app switchers, dialogs and new windows.
@@ -53,6 +53,12 @@ test("only shortcuts that stay in their window may be followed by more input", (
       "primary+p",
       "primary+w",
       "primary+k",
+      "primary+f",
+      "primary+l",
+      "primary+t",
+      "primary+shift+a",
+      "primary+shift+v",
+      "ctrl+tab",
     ])
       assert.equal(staysPut(keys, platform), false, platform + " " + keys);
   }

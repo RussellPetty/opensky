@@ -13,12 +13,13 @@ main {
   align-items: center;
   gap: 8px;
   padding: 10px 10px 10px 12px;
-  -webkit-app-region: drag;
 }
 .face {
   width: 40px;
   height: 40px;
   margin-right: 4px;
+  /* Only the face drags: clicks there never reach the page. */
+  -webkit-app-region: drag;
 }
 #prompt {
   flex: 1;

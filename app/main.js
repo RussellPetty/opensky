@@ -775,10 +775,11 @@ async function approve(plan, token) {
   }
   return pointer;
 }
-// Steps that send keys or the pointer somewhere.
+// Steps that depend on what is on the screen: input, and pictures of it.
 const sends = (step) =>
-  ["move", "scroll", "press", "type"].includes(step.action) ||
-  step.action.includes("click");
+  ["move", "scroll", "press", "type", "record", "copy_region"].includes(
+    step.action,
+  ) || step.action.includes("click");
 // A search box or dialog may be up, where Enter starts or opens something.
 let calledUp = false;
 // What was in front and where the pointer was when the person finished talking.
@@ -830,7 +831,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   // Some Mac apps do not say which of their windows is in front, or that they
   // have one. Without that the person has to look before anything is sent.
   const unsure =
-    (!mac || systemPreferences.isTrustedAccessibilityClient(false)) &&
+    // Without Accessibility no input is sent, but pictures can be taken.
+    (!mac ||
+      systemPreferences.isTrustedAccessibilityClient(false) ||
+      planned.some((s) => ["record", "copy_region"].includes(s.action))) &&
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
   if (unsure || (!localOnly && (config.confirm || said) && planned.length))
@@ -1020,7 +1024,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         await driver.move(
           mac || driver.hypr ? last : screen.dipToScreenPoint(last),
         );
-        await arrive(from, i === frames);
+        await arrive(from, a === "move" && i === frames);
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
