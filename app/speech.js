@@ -22,6 +22,8 @@ function isLoud(data) {
 }
 // Blocks are 20 ms. This much quiet ends what was said.
 const PAUSE = 15;
+// The last moments before speech is noticed, so its first sound is not lost.
+const LEAD = 14;
 // The longest request: 30 seconds.
 const LONGEST = 1500;
 // Speaking always cancels what is under way, at once. But until the request has
@@ -39,9 +41,11 @@ class Speech {
   // The request is about to do something, or is over. Nothing is added to it.
   settle() {
     this.said = null;
+    // What was kept for it goes too, but for the last moments.
+    if (!this.active) this.parts = this.parts.slice(-LEAD);
   }
   reset() {
-    this.settle();
+    this.said = null;
     this.parts = [];
     this.loud = 0;
     this.quiet = 0;
@@ -67,14 +71,19 @@ class Speech {
     // What is left of a sentence that was called off or was too long.
     if (this.full) {
       this.quiet = loud ? 0 : this.quiet + 1;
+      // A soft first word may already be under way when the second is over.
+      this.parts = [...this.parts, data].slice(-LEAD);
       if (this.quiet < 50) return;
+      const lead = this.parts;
       this.reset();
+      this.parts = lead;
+      return;
     }
     this.parts.push(data);
     if (!this.active) {
       // Everything since a request that is still kept is kept too: a soft "no"
       // may not be loud enough to be noticed, but it must be read.
-      if (this.parts.length > (this.said ? LONGEST : 14)) this.parts.shift();
+      if (this.parts.length > (this.said ? LONGEST : LEAD)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
         const prefix = this.parts;

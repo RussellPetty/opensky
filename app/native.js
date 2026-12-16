@@ -1,6 +1,6 @@
 // Bind once. No shell or helper process on the input path.
 const ffi = require("koffi");
-const { windowsTyping } = require("./input-guard");
+const { windowsTyping, windowsTyped } = require("./input-guard");
 const mac = process.platform === "darwin";
 const keys = {
   enter: [36, 13],
@@ -135,6 +135,7 @@ function quartz() {
       return window && pid + ":" + window;
     },
     typing: () => idle(1, 10) < 0.032,
+    typed: (since) => idle(1, 10) < since / 1000,
     move: (p) => emit(mouse(null, 5, p, 0)),
     click(p, button, count) {
       const right = button === "right";
@@ -184,6 +185,7 @@ function windows() {
     active,
     focus,
     typing: (except) => windowsTyping(held, except),
+    typed: () => windowsTyped(held),
     enterDown: () => held(13) < 0,
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");

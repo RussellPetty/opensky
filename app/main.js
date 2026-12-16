@@ -462,6 +462,18 @@ function typing() {
   }
   return driver.typing();
 }
+// A quick key is down for less time than there is between two looks, so each
+// look asks about all the time since the one before.
+let looked = 0;
+function typedSince() {
+  const since = Date.now() - looked;
+  looked = Date.now();
+  // The Enter that sent the request does not count while it is still down.
+  const sending = submitted;
+  const now = typing();
+  const typed = !!driver.typed?.(since);
+  return now || (!sending && typed);
+}
 function watchEscape() {
   if (!globalShortcut.isRegistered("Escape"))
     globalShortcut.register("Escape", () => {
@@ -547,18 +559,20 @@ function disarm() {
 function arm() {
   // Already watching: starting over would leave a gap.
   if (monitor) return;
+  typedSince();
   const id = (monitor = setInterval(() => {
     if (id !== monitor) return;
     if (bar.isDestroyed()) return disarm();
     if (!ownFocus()) away = true;
     else if (away) return cameBack();
-    if (typing()) pause("Paused · You started typing");
+    if (typedSince()) pause("Paused · You started typing");
   }, 45));
 }
 // More is being said: go on watching, without a gap.
 function watch() {
+  const typed = typedSince();
   arm();
-  if (typing()) pause("Paused · You started typing");
+  if (typed) pause("Paused · You started typing");
 }
 let requestId = 0;
 const requests = new Map();

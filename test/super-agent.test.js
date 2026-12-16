@@ -556,6 +556,34 @@ test("a soft word before more speech is kept", async () => {
   assert.equal(log.heard[1].blocks, 20 + 15 + 5 + 3 + 40 + 20 + 15);
 });
 
+test("what was heard during a request is gone once it is answered", async () => {
+  const { log, loud, quiet, tick } = talk([answer("ok")]);
+  loud(20);
+  quiet(20);
+  await tick();
+  loud(3); // too soft to be noticed
+  quiet(200);
+  log.heard[0].say("What is this?");
+  await tick();
+  assert.deepEqual(log.events, [["done", "ok"]]);
+  quiet(10);
+  loud(6);
+  quiet(20);
+  await tick();
+  assert.equal(log.heard[1].blocks, 14 + 2 + 15);
+});
+
+test("a soft first word after taking over is kept", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(20);
+  client.takeover();
+  quiet(50); // the last of these may be a soft "don't"
+  loud(20); // "press Enter"
+  quiet(20);
+  await tick();
+  assert.equal(log.heard[0].blocks, 14 + 16 + 15);
+});
+
 test("account problems say what to do and point at the page that fixes it", async () => {
   for (const [status, body, pattern, action] of [
     [401, {}, /signed out/i, "signin"],
