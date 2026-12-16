@@ -65,15 +65,14 @@ class SuperAgent {
         this.interrupt();
         this.status("Listening…");
       },
-      (audio) => this.ask(null, audio),
+      (audio, resumed) => this.ask(null, audio, resumed),
       this.prepare,
       this.rate,
     );
-    this.speech.useTranscription((audio, signal) =>
-      this.transcribe(audio, signal),
-    );
-    this.speech.working = () => this.working?.() ?? !!this.turn;
-    this.speech.heard = () => this.heard?.();
+    this.speech.tooLong = () =>
+      this.paused?.(
+        "That was longer than 30 seconds. Say it again in shorter parts.",
+      );
   }
   headers(extra) {
     return { [keyHeader]: this.key, ...extra };
@@ -107,7 +106,9 @@ class SuperAgent {
     if (typeof text !== "string") throw Error("Couldn’t hear that. Try again.");
     return text.trim();
   }
-  async ask(text, audio) {
+  // `resumed` is set when the request was added to after a pause. What was added
+  // may be a correction, so it is for the agent to understand, never a shortcut.
+  async ask(text, audio, resumed = false) {
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
@@ -115,21 +116,16 @@ class SuperAgent {
       if (audio) {
         // Typing, or coming back to the bar, pauses while speech is read too.
         this.arm();
-        this.status("Listening…");
-        const words = await this.speech.transcript(audio, turn.signal);
+        const heard = (await this.heard?.()) ?? true;
         if (turn.signal.aborted) return;
-        text = words.text;
+        this.status("Listening…");
+        text = await this.transcribe(audio, turn.signal);
+        if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
-        // Only what was said in one go runs as it is. Anything added may be a
-        // correction, and that takes understanding.
-        const step = words.single && this.shortcuts.match(text, this.language);
+        if (resumed) this.shortcuts.reset();
+        const step = !resumed && this.shortcuts.match(text, this.language);
         if (step) {
-          // Without knowing what was in front, it could land anywhere.
-          if (this.heard && !words.target)
-            throw Object.assign(Error("Paused · Say it again."), {
-              paused: true,
-            });
-          const heard = words.target ?? true;
+          this.speech.settle();
           const result = await this.act(validate([step]), true, "", heard);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);
@@ -250,6 +246,7 @@ class SuperAgent {
           (s) => !["label", "box", "line", "wait"].includes(s.action),
         );
         if (said) open.push(said);
+        this.speech.settle();
         const result = await this.act(
           steps,
           false,
@@ -299,7 +296,10 @@ class SuperAgent {
       if (e.paused && this.paused) this.paused(e.message);
       else this.fail(e.message, e.action);
     } finally {
-      if (this.turn === turn) this.turn = null;
+      if (this.turn === turn) {
+        this.turn = null;
+        this.speech.settle();
+      }
     }
   }
   interrupt() {

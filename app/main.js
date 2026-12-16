@@ -569,7 +569,7 @@ listen("result", BAR, (_, id, value, error) => {
       null,
       request.trouble ||
         (typeof error === "string" && error ? error : "Screen capture failed."),
-      request.trouble ? "screen" : undefined,
+      request.action,
     );
   // A recording is raw bytes; a screenshot or crop is an image data URL.
   const expected =
@@ -1204,7 +1204,6 @@ function connect() {
     },
     arm,
     heard,
-    working: () => busy,
   }));
 }
 function fail(e) {
@@ -1480,10 +1479,11 @@ else
           if (!bar.isDestroyed() && req.frame === bar.webContents.mainFrame)
             for (const id of wanted)
               if (requests.has(id))
-                requests.get(id).trouble = screenProblem(
-                  process.platform,
-                  found,
-                );
+                Object.assign(requests.get(id), {
+                  trouble: screenProblem(process.platform, found),
+                  // Permission is not the problem when there are displays.
+                  action: found ? undefined : "screen",
+                });
           callback(null);
         };
         try {

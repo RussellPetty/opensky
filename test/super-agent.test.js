@@ -309,183 +309,172 @@ test("fast mode is sent with the request when the person turned it on", async ()
   assert.equal(calls[0].body.fast, true);
 });
 
-// Speech made of 20 ms blocks, with the reading of it under the test's control.
-function talk() {
-  const { Speech } = require("../app/speech");
-  const log = { starts: 0, uploads: [], reads: [], words: null };
-  const speech = new Speech(
-    () => {
-      log.starts++;
-      speech.reset();
+// A client that hears 20 ms blocks, with transcription under the test's control.
+function talk(replies = [], overrides = {}) {
+  const log = { heard: [], events: [], chats: [] };
+  const client = new SuperAgent(
+    "vsd.key",
+    {
+      origin: "https://viato.test",
+      arm() {},
+      cancel() {},
+      status() {},
+      done: (message) => log.events.push(["done", message]),
+      error: (message) => log.events.push(["error", message]),
+      paused: (message) => log.events.push(["paused", message]),
+      frame: async () => frame,
+      act: async (steps, local) => {
+        log.events.push([local ? "local" : "agent", steps[0].action]);
+        return "Done";
+      },
+      ...overrides,
     },
-    (audio) => {
-      log.uploads.push(audio);
-      log.stop = new AbortController();
-      log.words = speech.transcript(audio, log.stop.signal);
-      log.words.catch(() => {});
+    async (url, init) => {
+      if (url.endsWith("/transcribe")) {
+        const audio = init.body.get("audio");
+        const blocks = (audio.size - 44) / 640;
+        return new Promise((resolve, reject) => {
+          log.heard.push({
+            blocks,
+            say: (text) => resolve(Response.json({ text })),
+          });
+          init.signal.addEventListener("abort", () => reject(Error("aborted")));
+        });
+      }
+      log.chats.push(JSON.parse(init.body));
+      const reply = replies.shift();
+      if (reply) return reply;
+      return new Promise((_, reject) =>
+        init.signal.addEventListener("abort", () => reject(Error("aborted"))),
+      );
     },
-    () => {},
-    16000,
-  );
-  speech.useTranscription(
-    () => new Promise((resolve) => log.reads.push(resolve)),
   );
   const say = (level, count) => {
     for (let n = 0; n < count; n++) {
       const data = Buffer.alloc(640);
       for (let i = 0; i < data.length; i += 2) data.writeInt16LE(level, i);
-      speech.push(data);
+      client.audio(data);
     }
   };
   return {
-    speech,
+    client,
     log,
     loud: (count) => say(8000, count),
     quiet: (count) => say(0, count),
-    tick: () => new Promise((resolve) => setTimeout(resolve, 60)),
+    tick: () => new Promise((resolve) => setTimeout(resolve, 20)),
   };
 }
 
-test("speech is uploaded once, when the person has finished, never mid-sentence", () => {
-  const { log, loud, quiet } = talk();
-  loud(10);
-  quiet(30); // a breath, 0.6 seconds
-  loud(10);
-  assert.equal(log.uploads.length, 0);
-  quiet(40);
-  assert.equal(log.uploads.length, 1);
-  assert.equal(log.starts, 1);
-});
-
-test("more words while speech is being read are added, not a new request", async () => {
+test("speech is uploaded when the person pauses, never before", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(10);
-  quiet(40);
-  loud(10); // speaking again before the first words are back
-  log.reads[0]("Open System Settings");
-  await tick();
-  assert.equal(log.reads.length, 1); // waits for the rest of the sentence
-  quiet(40);
-  await tick();
-  log.reads[1]("and turn on Bluetooth.");
-  const { text, single } = await log.words;
-  assert.equal(text, "Open System Settings and turn on Bluetooth.");
-  assert.equal(single, false);
-  assert.equal(log.starts, 1);
-  assert.equal(log.uploads.length, 1);
-});
-
-test("noise while speech is being read changes nothing", async () => {
-  const { log, loud, quiet, tick } = talk();
+  quiet(10); // between words
   loud(10);
-  quiet(40);
-  loud(6);
-  quiet(40);
-  log.reads[0]("Open System Settings");
   await tick();
-  log.reads[1]("");
-  const { text, single } = await log.words;
-  assert.equal(text, "Open System Settings");
-  assert.equal(single, true);
-  assert.equal(log.starts, 1);
-});
-
-test("a command belongs to what was in front when it was said", async () => {
-  const { speech, log, loud, quiet, tick } = talk();
-  let front = "A";
-  speech.heard = async () => front;
-  loud(6); // a cough, with A in front
-  quiet(40);
-  front = "B";
-  loud(10); // "Click"
+  assert.equal(log.heard.length, 0);
   quiet(20);
-  front = "C"; // switched before the pause was over
-  quiet(20);
-  log.reads[0]("");
   await tick();
-  log.reads[1]("Click");
-  const words = await log.words;
-  assert.deepEqual(words, { text: "Click", single: true, target: "B" });
+  assert.equal(log.heard.length, 1);
 });
 
-test("a correction that has only just started is waited for", async () => {
-  const { log, loud, quiet, tick } = talk();
-  loud(10);
-  quiet(40);
-  loud(3);
-  log.reads[0]("Press Enter");
+test("what is said after a breath is added to the request", async () => {
+  const { log, loud, quiet, tick } = talk([answer("ok")]);
+  loud(20);
+  quiet(20);
   await tick();
   loud(20);
-  quiet(40);
+  quiet(20);
   await tick();
-  log.reads[1]("No, stop.");
-  assert.equal((await log.words).text, "");
-});
-
-test("taking a request back needs nothing but that", async () => {
-  for (const [later, text] of [
-    ["Never mind.", ""],
-    ["Don’t do that", ""],
-    ["Do it", "Open Mail Do it"],
-    ["Stop the music", "Open Mail Stop the music"],
-  ]) {
-    const { log, loud, quiet, tick } = talk();
-    loud(10);
-    quiet(40);
-    loud(10);
-    quiet(40);
-    log.reads[0]("Open Mail");
-    await tick();
-    log.reads[1](later);
-    assert.equal((await log.words).text, text);
-  }
-});
-
-test("speech past 30 seconds starts over and is never ignored", () => {
-  const { log, loud, quiet } = talk();
-  loud(1500);
-  assert.equal(log.uploads.length, 1);
-  quiet(10);
-  loud(10);
-  assert.equal(log.starts, 2);
-});
-
-test("a microphone that stops does not leave a request waiting", async () => {
-  const { speech, log, loud, quiet } = talk();
-  loud(10);
-  quiet(40);
-  loud(10);
-  speech.last -= 5000;
-  log.reads[0]("Open Mail");
-  await assert.rejects(log.words, /microphone stopped/);
-});
-
-test("stopping while more is being said ends the request", async () => {
-  const { speech, log, loud, quiet, tick } = talk();
-  loud(10);
-  quiet(40);
-  loud(10);
-  log.reads[0]("Open System Settings");
+  assert.equal(log.heard.length, 2);
+  assert.ok(log.heard[1].blocks >= log.heard[0].blocks + 35);
+  log.heard[0].say("Press Enter"); // too late, it was called off
+  log.heard[1].say("Press Enter. No, stop.");
   await tick();
-  log.stop.abort();
-  speech.reset();
-  await assert.rejects(log.words);
-  assert.equal(log.reads.length, 1);
-  loud(10);
-  quiet(40);
-  assert.equal(log.uploads.length, 2); // the next request is a fresh one
+  assert.equal(log.chats.length, 1);
+  assert.match(
+    log.chats[0].messages.at(-1).content[0].text,
+    /^Press Enter\. No, stop\.\n/,
+  );
+  assert.deepEqual(log.events, [["done", "ok"]]);
 });
 
-test("a word interrupts a request under way, a click or a knock does not", () => {
-  const { speech, log, loud, quiet } = talk();
-  speech.working = () => true;
+test("a request that was added to is never run as a shortcut", async () => {
+  const { log, loud, quiet, tick } = talk([answer("ok")]);
+  loud(6); // a cough
+  quiet(20);
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard.at(-1).say("Scroll down.");
+  await tick();
+  assert.equal(log.chats.length, 1);
+  assert.deepEqual(log.events, [["done", "ok"]]);
+});
+
+test("noise while the agent is thinking does not lose the request", async () => {
+  const { log, loud, quiet, tick } = talk([null, answer("ok")]);
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard[0].say("What is this?");
+  await tick();
+  assert.equal(log.chats.length, 1); // still thinking
   loud(6);
   quiet(20);
-  assert.equal(log.starts, 0);
-  loud(5);
-  quiet(3);
-  loud(5);
-  assert.equal(log.starts, 1);
+  await tick();
+  log.heard[1].say("What is this?");
+  await tick();
+  assert.equal(log.chats.length, 2);
+  assert.deepEqual(log.events, [["done", "ok"]]);
+});
+
+test("once something was done, speaking starts a new request", async () => {
+  const { log, loud, quiet, tick } = talk([
+    act([{ action: "scroll", dy: 100 }]),
+  ]);
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard[0].say("Find the total");
+  await tick();
+  assert.deepEqual(log.events, [["agent", "scroll"]]);
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 14);
+});
+
+test("stopping or typing lets go of what was said", async () => {
+  const { client, log, loud, quiet, tick } = talk();
+  loud(20);
+  quiet(20);
+  await tick();
+  client.interrupt();
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.ok(log.heard[1].blocks <= log.heard[0].blocks + 14);
+});
+
+test("past 30 seconds the rest is not mistaken for a new request", async () => {
+  const { log, loud, quiet, tick } = talk();
+  loud(1500);
+  await tick();
+  loud(100);
+  await tick();
+  assert.equal(log.heard.length, 1);
+  assert.match(log.events[0][1], /longer than 30 seconds/);
+  loud(200);
+  quiet(30);
+  loud(20); // "press Enter"
+  quiet(40);
+  await tick();
+  assert.equal(log.heard.length, 1);
+  quiet(50);
+  loud(20);
+  quiet(20);
+  await tick();
+  assert.equal(log.heard.length, 2);
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {

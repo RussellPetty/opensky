@@ -20,135 +20,75 @@ function isLoud(data) {
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
   return power > (data.length / 2) * 380 ** 2;
 }
-// Blocks are 20 ms. A breath between words is shorter than this; someone who has
-// finished speaking is quiet for longer.
-const PAUSE = 40;
-// What a command is about is what was in front when its last word ended, not
-// what is there once the pause is over.
-const ENDED = 15;
-// The longest request, with everything added to it: 30 seconds.
+// Blocks are 20 ms. This much quiet ends what was said.
+const PAUSE = 15;
+// The longest request: 30 seconds.
 const LONGEST = 1500;
-// The last moments before speech is noticed, so its first sound is not lost.
-const LEAD = 14;
-// Without a block for this long the microphone has stopped.
-const SILENT = 3000;
-// Said on its own after a request, this takes the request back.
-const takenBack =
-  /^(?=.*\b(?:no|not|wait|stop|cancel|never|don['’]?t)\b)(?:(?:no|not|wait|stop|cancel|never ?mind|don['’]?t|do|that|it|please)\b[\s,.!]*)+$/i;
+// Speaking always cancels what is under way, at once. But until the request has
+// led to anything, it is not lost: what comes next is added to it, and all of
+// it is read again as one. So a breath in the middle of a sentence, a cough or
+// a correction never leaves half a request behind.
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
+    this.full = false;
     this.reset();
   }
-  // Speech is sent to be transcribed once, when the person has finished.
-  // Nothing is uploaded early during a pause in the middle of a sentence.
-  useTranscription(recognize) {
-    this.recognize = recognize;
-  }
-  // The words of a request. While they are being read nothing has happened yet,
-  // so a sound made meanwhile cancels nothing: it is read too and added. Noise
-  // has no words and adds nothing. `single` is set when all the words were said
-  // in one go, and `target` is what was in front when they were.
-  async transcript(audio, signal) {
-    const reading = this.reading;
-    const said = [];
-    let next = { audio, target: reading?.target };
-    while (next) {
-      const text = await this.recognize(next.audio, signal);
-      signal.throwIfAborted();
-      if (text) said.push({ text, target: next.target });
-      next = await this.more(reading, signal);
-    }
-    signal.throwIfAborted();
-    if (this.reading === reading) this.reading = null;
-    if (said.length > 1 && takenBack.test(said.at(-1).text))
-      return { text: "", single: false };
-    return {
-      text: said.map((piece) => piece.text).join(" "),
-      single: said.length === 1,
-      target: await said[0]?.target,
-    };
-  }
-  // What was said since, once the person has finished saying it. A sound that
-  // is only just starting may be a word, so that is waited for as well.
-  async more(reading, signal) {
-    if (!reading || reading !== this.reading) return;
-    while (
-      !reading.queue.length &&
-      (this.active || this.sounds.slice(-4).some(Boolean))
-    ) {
-      if (Date.now() - this.last > SILENT)
-        throw Error("The microphone stopped. Try again.");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      signal.throwIfAborted();
-    }
-    return reading.queue.shift();
+  // The request is about to do something, or is over. Nothing is added to it.
+  settle() {
+    this.said = null;
   }
   reset() {
-    this.reading = null;
-    this.clear();
-  }
-  clear() {
+    this.settle();
     this.parts = [];
-    this.sounds = [];
+    this.loud = 0;
     this.quiet = 0;
     this.active = false;
-    this.target = null;
-  }
-  // Cancelling a request that is under way takes a spoken word. A click, a key
-  // or a knock on the desk is too short.
-  noticed() {
-    if (this.working?.() && !this.reading)
-      return this.sounds.filter(Boolean).length >= 10;
-    return this.sounds.length >= 4 && this.sounds.slice(-4).every(Boolean);
+    this.resumed = false;
   }
   push(bytes) {
     const data = Buffer.from(bytes);
     if (data.length !== this.rate / 25) return;
     const loud = isLoud(data);
-    this.last = Date.now();
+    // After a request that was too long, the rest of it is not a new one.
+    if (this.full) {
+      this.quiet = loud ? 0 : this.quiet + 1;
+      if (this.quiet < 50) return;
+      this.full = false;
+      this.reset();
+    }
     this.parts.push(data);
     if (!this.active) {
-      this.sounds.push(loud);
-      if (this.parts.length > LEAD) this.parts.shift();
-      if (this.sounds.length > LEAD) this.sounds.shift();
-      if (!this.noticed()) return;
-      const lead = this.parts;
-      // With no room left to add to it, speaking starts over, so nothing that
-      // was said is ever ignored.
-      if (!this.reading || this.reading.blocks + PAUSE + LEAD > LONGEST)
+      if (this.parts.length > 14) this.parts.shift();
+      this.loud = loud ? this.loud + 1 : 0;
+      if (this.loud >= 4) {
+        const prefix = this.parts;
+        const said = this.said;
         this.start();
-      this.parts = lead;
-      this.quiet = 0;
-      this.active = true;
-      return;
-    }
-    this.quiet = loud ? 0 : this.quiet + 1;
-    if (loud) this.target = null;
-    if (this.quiet === ENDED) this.target = this.look();
-    // Hide the bar while waiting for the end of speech. The screenshot itself
-    // is still acquired at submission so a resumed sentence gets a fresh view.
-    if (this.quiet === PAUSE - 7) this.prepare?.();
-    const before = this.reading?.blocks ?? 0;
-    if (this.quiet < PAUSE && before + this.parts.length < LONGEST) return;
-    const blocks = this.parts.length;
-    const audio = wave(Buffer.concat(this.parts), this.rate);
-    const target = this.target ?? this.look();
-    this.clear();
-    if (this.reading) {
-      this.reading.blocks += blocks;
-      this.reading.queue.push({ audio, target });
+        if (said && said.length + prefix.length + PAUSE > LONGEST) {
+          this.full = true;
+          this.tooLong?.();
+          return;
+        }
+        this.parts = said ? [...said, ...prefix] : prefix;
+        this.resumed = !!said;
+        this.active = true;
+      }
     } else {
-      this.reading = { blocks, target, queue: [] };
-      this.submit(audio);
+      this.quiet = loud ? 0 : this.quiet + 1;
+      // Hide the bar while waiting for the end of speech. The screenshot itself
+      // is still acquired at submission so a resumed sentence gets a fresh view.
+      if (this.quiet === PAUSE - 7) this.prepare?.();
+      if (this.quiet >= PAUSE || this.parts.length >= LONGEST) {
+        const { parts, resumed } = this;
+        this.reset();
+        this.said = parts;
+        this.submit(wave(Buffer.concat(parts), this.rate), resumed);
+      }
     }
-  }
-  // Never rejects: without an answer the command is not run on its own.
-  look() {
-    return Promise.resolve(this.heard?.()).catch(() => null);
   }
 }
 module.exports = { Speech, wave, isLoud };
