@@ -35,7 +35,6 @@ const {
   programs,
   validate,
   staysPut,
-  callsUp,
 } = require("./commands");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
@@ -474,7 +473,6 @@ function watchEscape() {
 function cancel() {
   disarm();
   epoch++;
-  calledUp = false;
   submitted = 0;
   // A screenshot or recording still on its way is no longer wanted.
   for (const request of [...requests.values()])
@@ -781,8 +779,6 @@ const sends = (step) =>
   ["move", "scroll", "press", "type", "record", "copy_region"].includes(
     step.action,
   ) || step.action.includes("click");
-// A search box or dialog may be up, where Enter starts or opens something.
-let calledUp = false;
 // What was in front and where the pointer was when the person finished talking.
 // Turning speech into text takes a moment, and "click" means that spot.
 const heard = async () => {
@@ -933,18 +929,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   // and until then the old window is still in front: nothing more is sent
   // before looking.
   const plan = validate(steps);
-  const starts = (step) => {
-    if (token !== epoch) throw Error("Cancelled");
-    if (step.action !== "press") return false;
-    if (!staysPut(step.text)) {
-      calledUp = callsUp(step.text);
-      return true;
-    }
-    const key = step.text.trim().toLowerCase();
-    const picked = calledUp && key === "enter";
-    if (picked || key === "escape") calledUp = false;
-    return picked;
-  };
   const lookFirst =
     "Done up to there. Something new may be opening, so the steps after that were not done: look at the new screen before continuing.";
   for (const [index, s] of plan.entries()) {
@@ -1096,7 +1080,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
-    if (starts(s) && plan.slice(index + 1).some(sends)) return lookFirst;
+    if (a === "press" && !staysPut(s.text) && plan.slice(index + 1).some(sends))
+      return lookFirst;
   }
   return result;
 }
