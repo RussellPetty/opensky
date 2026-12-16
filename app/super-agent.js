@@ -205,7 +205,12 @@ class SuperAgent {
             .join("\n")
             .trim();
         } else if (message.content != null) throw Error("Unsupported reply.");
-        if (!message.tool_calls?.length) {
+        // A question is put to the person, and what it was about waits for the
+        // answer. That is how the agent asks before sending, buying or deleting.
+        if (
+          !message.tool_calls?.length ||
+          /[?？؟]|\bplease confirm\b/i.test(said)
+        ) {
           if (!said) throw Error("Your Super Agent didn’t answer. Try again.");
           // Anything said along the way that has not been shown yet.
           const full = [
@@ -252,8 +257,6 @@ class SuperAgent {
           steps,
           false,
           acts ? open.join("\n") : "",
-          null,
-          resumed,
         );
         // Refused before anything was shown or done, so nothing counts as read.
         const refused = result === onePiece;
@@ -263,8 +266,6 @@ class SuperAgent {
           String(result).includes(lookAgain) ||
           /^(?:Not done|Stopped partway):/.test(result);
         if (acts && unfinished && open.length) partly = true;
-        // Asked and answered: from here it is a request like any other.
-        if (acts && !unfinished) resumed = false;
         if (acts && !partly) {
           open = [];
           read = 0;

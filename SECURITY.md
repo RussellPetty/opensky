@@ -7,7 +7,7 @@ Report a vulnerability privately to **privacy@viato.ai**. Include the version, y
 Viato Desktop can click and type in apps with your desktop permissions. A model can misread a request, pick the wrong window or follow instructions planted on a page. The agent is told to treat everything on screen as untrusted, never to enter credentials or run terminal commands, and to describe and confirm before sending, buying, deleting or publishing. Those are instructions to a model, not guarantees. The app adds three things it enforces itself:
 
 - Every action is checked before it runs: only the listed kinds of action, positions inside the screenshot, known apps, single keyboard shortcuts.
-- If the agent explains what it is doing while it acts, the app stops and asks you before anything happens.
+- The agent acts without asking unless you turn on “Ask before it acts”. It is told to ask in words before sending, buying, deleting or publishing. When its reply asks a question, nothing in that reply is carried out.
 - With **Ask before it acts** on (Settings → Preferences), every set of clicks, keystrokes, app launches, screen recordings and clipboard changes waits for your OK, with the full text it would type. This setting belongs to the computer and stays on when someone else signs in.
 - Clicks and typing go to the window the agent saw in its screenshot. If another window has come to the front, nothing is sent and the agent looks again. A few Mac apps do not say which of their windows is in front; for those only the app is checked. A window that comes up in the instant between the check and the click cannot be caught.
 - Turning on Fast mode by voice asks you first, because it doubles what requests cost.

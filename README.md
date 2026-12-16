@@ -23,12 +23,12 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 - If you switch to another window while it is thinking, it looks again before it does anything. A few Mac apps do not say which of their windows is in front; there it can only tell the apps apart. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
 - **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
 - Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes and approve it first. On Windows and Linux X11, if a different window has come to the front, the agent looks again instead of acting on it.
-- Whenever the agent explains what it is about to do while doing it, for example before sending, buying or deleting, the app stops and asks you, whatever that setting says.
+- With that setting off, the agent simply does the work. It is told to ask you in words before sending, buying, deleting or publishing, and whenever it asks a question nothing happens until you answer.
 - A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 
 ## Built-in commands
 
-Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If there is a pause or another sound before it runs, it goes to the agent instead, which asks you first.
+Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If there is a pause or another sound before it runs, it goes to the agent instead.
 
 | Command                                               | What happens                              |
 | ----------------------------------------------------- | ----------------------------------------- |

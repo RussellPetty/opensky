@@ -330,7 +330,56 @@ if (process.platform === "linux") {
       console.log("Coming back to the bar pauses it");
     }
 
-    // When the agent explains itself while acting, nothing happens until
+    // Nothing stands between a request and the work: the whole batch runs, also
+    // when the agent says something along the way or types several lines.
+    const chats = () =>
+      server.state.requests.filter((r) => r.path.includes("/chat/")).length;
+    let count = chats();
+    sentKeys.length = 0;
+    server.state.script.push(
+      {
+        say: "I’ll fill this in now.",
+        steps: [
+          { action: "press", text: "tab" },
+          { action: "type", text: "First line\nSecond line" },
+          { action: "press", text: "enter" },
+        ],
+      },
+      "Filled in.",
+    );
+    await run(bar, 'input.value="Fill it in"; $("command").requestSubmit()');
+    await until(
+      bar,
+      '!$("approve").hidden || $("answer").textContent==="Filled in."',
+    );
+    assert.equal(await run(bar, '$("approve").hidden'), true);
+    assert.equal(chats() - count, 2);
+    if (process.platform === "linux")
+      assert.deepEqual(
+        sentKeys.map((keys) => keys.replace(/ --\S+( -$)?/g, "")),
+        ["key Tab", "type 0", "key shift+Return", "type 0", "key Return"],
+      );
+    console.log("The work was done without asking");
+    // A question is the exception: what came with it waits for the answer.
+    count = chats();
+    sentKeys.length = 0;
+    server.state.script.push({
+      say: "This sends it to Sam. Shall I?",
+      steps: [{ action: "press", text: "enter" }],
+    });
+    await run(bar, 'input.value="Send it"; $("command").requestSubmit()');
+    await until(bar, '$("answer").textContent.includes("Shall I?")');
+    assert.equal(chats() - count, 1);
+    assert.deepEqual(sentKeys, []);
+    console.log("A question waited for the answer");
+    const askFirst = (on) =>
+      run(
+        panel,
+        `viato.invoke("save", { account: prefs.account, confirm: ${on} })`,
+      );
+    await askFirst(true);
+
+    // With “Ask before it acts” on, nothing happens until
     // the person says yes. Saying no ends the request with nothing changed.
     const asked = server.state.requests.length;
     server.state.script.push({
@@ -356,8 +405,8 @@ if (process.platform === "linux") {
     );
     console.log("Approval was asked and declined");
 
-    // Text with line breaks is always shown first, even without a word of
-    // explanation and with approval off. The warning has to be in sight, and
+    // Text with line breaks is shown whole, even without a word of
+    // explanation. The warning has to be in sight, and
     // all of the text has to have been, before it can be approved.
     const visible = (id) =>
       `(()=>{const r=$("${id}").getBoundingClientRect();` +
@@ -490,6 +539,7 @@ if (process.platform === "linux") {
         "an approved key press is recorded",
       );
     console.log("Approval was given and the step ran");
+    await askFirst(false);
 
     // Out of tokens: a clear message and a button to fix it.
     server.state.status = 402;

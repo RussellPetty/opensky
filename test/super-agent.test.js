@@ -579,32 +579,37 @@ test("a soft first word after taking over is kept", async () => {
   assert.equal(log.heard[0].blocks, 14 + 16 + 15);
 });
 
-test("what was added to is asked about before anything is done", async () => {
-  const asked = [];
-  const { log, loud, quiet, tick } = talk(
-    [
-      act([{ action: "label", x: 1, y: 1, text: "Here" }]),
-      act([{ action: "scroll", dy: 100 }]),
-      act([{ action: "scroll", dy: 100 }]),
-      answer("ok"),
-    ],
-    {
-      act: async (steps, local, said, spoken, joined) => {
-        asked.push(joined);
-        return "Executed";
-      },
-    },
-  );
-  loud(20);
-  quiet(20);
-  await tick();
-  loud(6); // a cough
-  quiet(20);
-  await tick();
-  log.heard.at(-1).say("Find the total");
-  await tick();
-  // Pointing something out is free; the first thing it does is asked about.
-  assert.deepEqual(asked, [true, true, false]);
+test("a reply that asks something is a question, whatever came with it", async () => {
+  for (const said of [
+    "This sends the email to Sam. Shall I?",
+    "Please confirm before I send this.",
+  ]) {
+    const reply = Response.json({
+      choices: [
+        {
+          message: {
+            content: said,
+            tool_calls: [
+              {
+                id: "c1",
+                type: "function",
+                function: {
+                  name: "desktop",
+                  arguments: '{"steps":[{"action":"press","text":"enter"}]}',
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const { client, events, calls } = setup([reply], { act: assert.fail });
+    await client.ask("send it");
+    assert.deepEqual(events.at(-1), ["done", said]);
+    assert.equal(calls.length, 1);
+    // The answer, "yes", comes with the question still in the conversation.
+    assert.equal(client.history.at(-1).content, said);
+  }
 });
 
 test("account problems say what to do and point at the page that fixes it", async () => {
@@ -750,7 +755,7 @@ test("a reply whose text cannot be read is refused rather than acted on", async 
     choices: [
       {
         message: {
-          content: [{ type: "text", text: "Shall I send it?" }],
+          content: [{ type: "text", text: "Sending it now." }],
           tool_calls: [call],
         },
       },
@@ -760,7 +765,7 @@ test("a reply whose text cannot be read is refused rather than acted on", async 
     act: async (steps, localOnly, said) => (seen.push(said), ""),
   });
   await ok.client.ask("send");
-  assert.deepEqual(seen, ["Shall I send it?"]);
+  assert.deepEqual(seen, ["Sending it now."]);
   for (const content of [
     [{ type: "image_url", image_url: { url: "x" } }],
     { text: "hi" },
@@ -822,8 +827,7 @@ test("words that came with a highlight are put to the person before the next act
   const seen = [];
   const { client } = setup(
     [
-      // No question mark, and none is needed.
-      reply("Please confirm before I send this.", { action: "wait" }),
+      reply("This goes to everyone.", { action: "wait" }),
       reply("", enter),
       reply("", enter),
       answer("Sent."),
@@ -831,7 +835,7 @@ test("words that came with a highlight are put to the person before the next act
     { act: async (steps, localOnly, said) => (seen.push(said), "") },
   );
   await client.ask("send");
-  assert.deepEqual(seen, ["", "Please confirm before I send this.", ""]);
+  assert.deepEqual(seen, ["", "This goes to everyone.", ""]);
 });
 
 test("an explanation given with a highlight is part of the final answer", async () => {
@@ -907,12 +911,12 @@ test("a yes covers what ran; the rest of the same request is asked about again",
   assert.equal(client.history.at(-1).content, "Sent.");
 });
 
-test("a question that came with a refused draft is not lost", async () => {
+test("words that came with a refused draft are not lost", async () => {
   const pieces = Response.json({
     choices: [
       {
         message: {
-          content: "Which Alex did you mean?",
+          content: "There are two Alexes.",
           tool_calls: [
             {
               id: "c1",
@@ -939,6 +943,6 @@ test("a question that came with a refused draft is not lost", async () => {
   await client.ask("write to Alex");
   assert.equal(
     client.history.at(-1).content,
-    "Which Alex did you mean?\nI stopped.",
+    "There are two Alexes.\nI stopped.",
   );
 });

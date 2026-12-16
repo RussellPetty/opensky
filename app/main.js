@@ -739,9 +739,8 @@ async function frontWindowNow() {
     return ask("getwindowfocus").catch(() => "");
   }
 }
-// Show what is about to happen and wait for a yes. Used when the person has
-// asked to approve each action, and whenever the agent explains itself while
-// acting, which is how it asks before something that cannot be undone.
+// Show what is about to happen and wait for a yes. Only used when the person has
+// asked to approve each action, and before Fast mode is turned on by voice.
 async function approve(plan, token) {
   // The same number marks the spot and the line that describes it. A part of
   // the screen about to be copied is outlined in full.
@@ -810,15 +809,9 @@ let linesIn = -1;
 // after may be only part of it, and there is no telling when it is complete.
 let held = -1;
 // `spoken` is set for a built-in command that came from speech: what heard()
-// saw at the time. `joined` is set when something was heard after the request
-// was first spoken: it may have been taken back, or done by hand since.
-async function act(
-  steps,
-  localOnly = false,
-  said = "",
-  spoken = null,
-  joined = false,
-) {
+// saw at the time. The work is simply done, the whole batch at once. Only
+// someone who turned on "Ask before it acts" is shown each part of it first.
+async function act(steps, localOnly = false, said = "", spoken = null) {
   disarm();
   if (!localOnly) shortcuts.reset();
   // Back in the bar since the last look: this is no longer wanted.
@@ -831,13 +824,13 @@ async function act(
   const all = validate(steps);
   // Once a request has line breaks, carried out or not, everything it does is
   // shown first, Enter included. A draft in pieces is refused before anything is.
-  const pieces = !localOnly && draftInPieces(all);
+  const pieces = config.confirm && !localOnly && draftInPieces(all);
   if (pieces || all.some(breaksLine)) linesIn = epoch;
   if (pieces) {
     held = epoch;
     return onePiece;
   }
-  steps = all.slice(0, beforeLooking(all));
+  steps = config.confirm ? all.slice(0, beforeLooking(all)) : all;
   const waiting = steps.length < all.length;
   if (!localOnly && all.slice(steps.length).some(breaksLine)) held = epoch;
   if (steps.some((s) => s.action === "speed")) {
@@ -866,6 +859,7 @@ async function act(
   // Some Mac apps do not say which of their windows is in front, or that they
   // have one. Without that the person has to look before anything is sent.
   const unsure =
+    config.confirm &&
     // Without Accessibility no input is sent, but pictures can be taken.
     (!mac ||
       systemPreferences.isTrustedAccessibilityClient(false) ||
@@ -873,24 +867,19 @@ async function act(
     /:[?-]$/.test(String(localOnly ? spoken?.window : seenWindow)) &&
     planned.some((step) => step.action !== "open");
   const broken =
-    planned.some(breaksLine) ||
-    (!localOnly && linesIn === epoch && planned.length > 0);
+    config.confirm &&
+    (planned.some(breaksLine) ||
+      (!localOnly && linesIn === epoch && planned.length > 0));
   // A built-in command is for the window it was given in, also after a question.
   const origin = localOnly
     ? (spoken?.window ?? (broken ? await frontWindow() : undefined))
     : seenWindow;
   if (token !== epoch) throw Error("Cancelled");
-  if (
-    unsure ||
-    broken ||
-    (!localOnly && (config.confirm || said || joined) && planned.length)
-  )
+  if (unsure || broken || (config.confirm && !localOnly && planned.length))
     restored = await approve(
       {
         said: String(said || ""),
         warning: [
-          joined &&
-            "Something was heard after you first spoke. Check that this is still what you want.",
           broken &&
             held === epoch &&
             "This may be part of a longer text. Check that nothing is missing.",
