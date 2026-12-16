@@ -565,7 +565,10 @@ const isWebm = (data) => {
   return head.readUInt32BE(0) === 0x1a45dfa3 && head.includes("webm");
 };
 listen("recording", BAR, (_, id) => {
-  if (requests.get(id)?.kind === "record") live?.begun();
+  const request = requests.get(id);
+  if (request?.kind !== "record") return;
+  request.started = true;
+  live?.begun();
 });
 listen("result", BAR, (_, id, value, error) => {
   const request = Number.isInteger(id) && requests.get(id);
@@ -674,6 +677,7 @@ async function openProgram(name) {
 }
 // Everything except pointing things out needs a yes when approval is on:
 // input, opening apps, recording the screen and writing to the clipboard.
+const points = (s) => ["label", "box", "line"].includes(s.action);
 const changes = (s) => !["label", "box", "line", "wait"].includes(s.action);
 const describe = (s) =>
   s.action === "type"
@@ -974,15 +978,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     return work;
   };
   if (token !== epoch) throw Error("Cancelled");
-  // Only opening apps needs no particular window to be in front, and a pointer
-  // to something on the screen is for the window it was seen in.
-  const marks =
-    !localOnly &&
-    steps.some((s) => ["label", "box", "line"].includes(s.action));
-  if (
-    (marks || (planned[0] && planned[0].action !== "open")) &&
-    (await moved())
-  )
+  // Opening an app needs no particular window to be in front. Anything else is
+  // for the window it was seen in.
+  const first = steps.find((s) => changes(s) || (!localOnly && points(s)));
+  if (first && first.action !== "open" && (await moved()))
     return switched(
       "Not done: a different window came to the front first. Look at the new screen before deciding what to do.",
     );
@@ -1029,12 +1028,15 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // A batch is for one window from start to finish. When a click or shortcut
   // leads to another one, the checks above stop and the agent looks again.
+  let ready = 0;
   for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
+    if (a !== "wait" && ready > Date.now()) await rest(ready - Date.now());
     const pointerInput = a.includes("click") || a === "scroll";
     if (
       (pointerInput ||
+        (!localOnly && points(s)) ||
         ["move", "press", "type", "record", "copy_region"].includes(a)) &&
       (await moved())
     )
@@ -1071,7 +1073,19 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       if (!localOnly) await check();
       if (token !== epoch) throw Error("Cancelled");
       // begun() is called when the recording has really started.
-      const data = await media("record", s.seconds);
+      const work = media("record", s.seconds);
+      const request = requests.get(requestId);
+      let over = false;
+      work.then(
+        () => (over = true),
+        () => (over = true),
+      );
+      // Until it records, the person can still take over.
+      while (!over && !request.started) {
+        await Promise.race([work.catch(() => {}), delay(40)]);
+        if (!over && !request.started) await check();
+      }
+      const data = await work;
       if (token !== epoch) return;
       const file = path.join(
         app.getPath("videos"),
@@ -1216,13 +1230,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         }
       }
     }
-    // A shortcut may bring up a search box or another window. That takes a
-    // moment, and what follows must not go to the one before it.
-    const next = steps[steps.indexOf(s) + 1];
-    const leads =
-      (a === "press" && !staysPut(s.text, process.platform)) ||
-      (a.includes("click") && ["type", "press"].includes(next?.action));
-    if (!localOnly) await rest(leads && next ? 600 : config.slow ? 250 : 55);
+    // A click or shortcut may bring up a search box or another window. That
+    // takes a moment, and nothing may go to the one before it meanwhile.
+    if (
+      a.includes("click") ||
+      (a === "press" && !staysPut(s.text, process.platform))
+    )
+      ready = Date.now() + 600;
+    if (!localOnly) await rest(config.slow ? 250 : 55);
   }
   return waiting ? [result, lookAgain].filter(Boolean).join(". ") : result;
 }

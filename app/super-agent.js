@@ -74,7 +74,7 @@ function asksSomething(said) {
     (/\p{Script=Greek}/u.test(words) &&
       new RegExp("[;\u037e]" + ends, "u").test(words)) ||
     // However it ends: what begins like this asks for a yes.
-    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|are you sure|do you|can i|could i|ready to)\b/i.test(
+    /(?:^|[.!?\n]\s*)(?:is (?:it|that|this) (?:ok|okay|all right|alright|fine)|ok to|okay to|are you sure|do you|want (?:me )?to|can i|could i|ready to)\b/i.test(
       words,
     ) ||
     /\bplease\s+confirm\b|\b(?:shall|should|may) I\b|\bcan I\s|\bdo you want\b|\bwould you like\b/i.test(
@@ -82,19 +82,21 @@ function asksSomething(said) {
     )
   );
 }
-// What was said along the way and at the end. Something said again word for
-// word, on its own or at the start of more, is said once.
+// What was said along the way and at the end. Something that is said again later,
+// whole and word for word, is said once.
 const together = (pieces) =>
   pieces
-    .filter((piece, i) =>
-      pieces
-        .slice(i + 1)
-        .every(
-          (later) =>
-            !`\n${later}\n`.includes(`\n${piece}\n`) &&
-            !(later.startsWith(piece) && /\s/.test(later[piece.length])),
-        ),
-    )
+    .filter((piece, i) => {
+      const inside = (later) => {
+        const at = later.indexOf(piece);
+        return (
+          at >= 0 &&
+          /^$|\s/.test(later.charAt(at - 1)) &&
+          /^$|\s/.test(later.charAt(at + piece.length))
+        );
+      };
+      return !pieces.slice(i + 1).some(inside);
+    })
     .join("\n");
 // Too much to send again in full: how it began and how it ended.
 const shorter = (text) =>

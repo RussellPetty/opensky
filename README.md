@@ -23,7 +23,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 - If you switch to another window while it is thinking, it looks again before it does anything. A few Mac apps do not say which of their windows is in front; there it can only tell the apps apart. Press <kbd>Esc</kbd> twice to hide the bar. If another app has claimed <kbd>Esc</kbd>, use **Stop** in the tray menu.
 - **Stop** is in the bar and in the tray menu. The bar steps out of the way while the agent looks at the screen; the tray is always there.
 - Turn on **Settings → Preferences → Ask before it acts** to see each set of clicks, keystrokes, recordings and clipboard changes the agent wants to make and approve it first. Most built-in commands you give yourself still run right away. On Windows and Linux X11, if a different window has come to the front, the agent looks again instead of acting on it.
-- With that setting off, the agent simply does the work. It is told to ask you in words before sending, buying, deleting or publishing, and whenever it asks a question nothing happens until you answer.
+- With that setting off, the agent simply does the work. It is told to ask you in words before sending, buying, deleting or publishing, and when the app sees that it is asking something, nothing happens until you answer. That is not a guarantee: for anything that matters, turn the setting on.
 - A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 
 ## Built-in commands
