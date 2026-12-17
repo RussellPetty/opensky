@@ -244,7 +244,10 @@ function signOutLocally() {
   account++;
   // Nothing still under way is written down after this.
   if (live?.task) live.task.noted = true;
+  if (live) live.unheard = false;
   memory.length = 0;
+  // Nor is what was being written in the bar left for the next person.
+  ui("clear");
   profileSeen = ++profileTurn;
   endPanelChecks();
   // In memory first: signed out means signed out, even if the disk is full.
@@ -294,6 +297,7 @@ handle("signIn", PANEL, async () => {
     live = null;
     // A sign-in starts with nothing remembered from whoever was here before.
     memory.length = 0;
+    ui("clear");
     write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
     account++;
   } catch (e) {

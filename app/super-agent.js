@@ -105,10 +105,12 @@ const together = (pieces) =>
     })
     .join("\n");
 // Too much to send again in full: how it began and how it ended.
-const shorter = (text) =>
-  text.length <= 4000
+const shorter = (text) => {
+  const all = [...text];
+  return all.length <= 4000
     ? text
-    : text.slice(0, 1990) + "\n[…]\n" + text.slice(-1990);
+    : all.slice(0, 1990).join("") + "\n[…]\n" + all.slice(-1990).join("");
+};
 
 // What was really done, in a few words, for the record of the session. Never
 // what was typed, nor a key that types a character: either may be a password,
@@ -173,6 +175,9 @@ class SuperAgent {
     this.rate = SuperAgent.rate;
     this.speech = new Speech(
       () => {
+        // Speaking over work under way: until the words are in, it is not
+        // known what was said, only that something was.
+        if (this.task?.text) this.unheard = true;
         this.interrupt(true);
         this.status("Listening…");
       },
@@ -313,6 +318,9 @@ class SuperAgent {
         job.text = text;
         // Read, and so the whole of it: the shorter one is not one of its own.
         if (turn.signal.aborted) return;
+        // Heard, or nothing there to hear after all the work it called off.
+        if (text) this.unheard = false;
+        else this.unsaid();
         if (text && before && this.log.includes(before))
           this.log.splice(this.log.indexOf(before), 1);
         if (!text) return this.done("Listening…");
@@ -522,13 +530,8 @@ class SuperAgent {
     // was, but not that there was nothing. It may have been a correction.
     if (!task.text && task.spoken && unheard && task.text !== "") {
       task.noted = true;
-      return this.record({
-        asked:
-          "(I said something here, and it was stopped before it was understood. It may have changed what I want: if what I ask next depends on it, ask me to say it again.)",
-        said: "",
-        did: "",
-        stopped: true,
-      });
+      this.unheard = false;
+      return this.missed();
     }
     if (!task.text) return null;
     task.noted = true;
@@ -544,10 +547,29 @@ class SuperAgent {
       spoken: task.spoken,
     }));
   }
+  // Something was said and never understood. Said once, however often.
+  missed() {
+    if (this.log.at(-1)?.missed) return this.log.at(-1);
+    return this.record({
+      asked:
+        "(I said something here, and it was stopped before it was understood. It may have changed what I want: if what I ask next depends on it, ask me to say it again.)",
+      said: "",
+      did: "",
+      stopped: true,
+      missed: true,
+    });
+  }
+  // What was being said when something other than speech cut in.
+  unsaid() {
+    if (!this.unheard) return;
+    this.unheard = false;
+    this.missed();
+  }
   // `more` is set when it is more speech that interrupts.
   interrupt(more = false) {
     const task = this.task;
     const entry = this.note(task, !more);
+    if (!more) this.unsaid();
     // Spoken, and nothing done yet: what is said next may be the rest of it. A
     // part that was not read before more came hands on what it was the rest of.
     this.superseded = entry
@@ -583,6 +605,7 @@ class SuperAgent {
   // Ends the work, not the memory of it.
   close() {
     this.note(this.task, true);
+    this.unsaid();
     this.turn?.abort();
     this.speech.reset();
   }

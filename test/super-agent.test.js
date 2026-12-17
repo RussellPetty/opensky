@@ -1037,6 +1037,27 @@ test("a spoken request stopped before it was understood leaves a mark", async ()
   assert.equal(summary.split("\n- I asked: ").length, 3);
 });
 
+test("speaking over work and stopping before the pause still leaves a mark", async () => {
+  const { client, log, loud, quiet, tick } = talk(
+    [act([{ action: "press", text: "primary+n" }])],
+    { act: async () => (client.begun(), "") },
+  );
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard[0].say("Send the tax documents to Alex.");
+  await tick();
+  loud(100); // "Use Pat instead…", still being said
+  client.interrupt(); // Esc
+  assert.deepEqual(
+    client.log.map((entry) => !!entry.missed),
+    [false, true],
+  );
+  // Said once, whatever stops it next.
+  client.close();
+  assert.equal(client.log.length, 2);
+});
+
 test("what arrives after Stop is still written down, counted as it was typed", async () => {
   const memory = [];
   const step = { action: "type", text: "a\tb\r\nc" };
