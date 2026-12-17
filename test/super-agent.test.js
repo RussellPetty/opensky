@@ -901,21 +901,55 @@ test("a spoken request that was added to is remembered once, whole", async () =>
 
 test("a long session stays within what one request may carry", async () => {
   const memory = [];
+  const long = "x".repeat(900);
   const { client, calls } = setup(
-    Array.from({ length: 40 }, (_, i) => answer("Answer " + i)),
+    Array.from({ length: 40 }, (_, i) => answer(`Answer ${i} ${long}`)),
     { memory },
   );
-  for (let i = 0; i < 40; i++)
-    await client.ask(i ? "Question " + i : "Draft only. Do not send.");
+  for (let i = 0; i < 36; i++) await client.ask(`Update row ${i} ${long}`);
+  // A task with something done, stopped, and then lost sight of three times.
+  memory.push({
+    asked: "Submit Alex’s renewal once.",
+    said: "",
+    did: "typed 40 characters, pressed enter",
+    stopped: true,
+  });
+  for (let i = 0; i < 3; i++)
+    memory.push({ asked: "Keep going", said: "", did: "", stopped: true });
+  await client.ask("Keep going");
   const sent = calls.at(-1).body.messages;
   // A summary of what is older, three exchanges as they were, and this one.
   assert.equal(sent.length, 9);
-  assert.ok(sent[0].content.length < 6000);
+  // Under what the server lets through whole.
+  assert.ok(sent[0].content.length <= 6000, String(sent[0].content.length));
   assert.match(sent[0].content, /^Earlier in this session/);
-  // The first request is still there, and so is the latest of the older ones.
-  assert.match(sent[0].content, /I asked: Draft only\. Do not send\.\n/);
-  assert.match(sent[0].content, /Finished\. Answer 35/);
-  assert.equal(sent[2].content, "Question 36");
+  assert.match(
+    sent[0].content,
+    /I asked: Submit Alex’s renewal once\.\n  Stopped partway\. Done: typed 40 characters, pressed enter\. $/,
+  );
+  assert.match(sent[0].content, /Update row 35 /);
+});
+
+test("what arrives after Stop is still written down, counted as it was typed", async () => {
+  const memory = [];
+  const step = { action: "type", text: "a\tb\r\nc" };
+  const { client } = setup([act([step]), () => new Promise(() => {})], {
+    memory,
+    act: async () => "",
+  });
+  client.ask("fill it in");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const job = client.task;
+  client.close();
+  assert.match(client.history.at(-1).content, /Nothing had been done yet/);
+  // The piece that was already on its way: "a    b", a break, "c".
+  client.did(step, 8, job);
+  assert.match(
+    client.history.at(-1).content,
+    /Done so far: typed 8 characters\)/,
+  );
+  client.did({ action: "press", text: "shift+shift+7" }, 1, job);
+  assert.match(client.history.at(-1).content, /pressed a key\)$/);
 });
 
 test("a question mark in an address or in quotes is not a question", async () => {

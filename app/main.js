@@ -877,6 +877,14 @@ let drawnAt = 0;
 // saw at the time. The work is simply done, the whole batch at once. Only
 // someone who turned on "Ask before it acts" is shown each part of it first.
 async function act(steps, localOnly = false, said = "", spoken = null) {
+  // Told as each thing has really been done, for the record of the session. It
+  // goes to the request this is for, even when that has been stopped meanwhile:
+  // what was already on its way still arrives.
+  const worker = localOnly ? null : live;
+  const job = worker?.task;
+  const made = (step, amount) => {
+    if (job) worker.did(step, amount, job);
+  };
   disarm();
   if (!localOnly) shortcuts.reset();
   // Back in the bar since the last look: this is no longer wanted.
@@ -1007,10 +1015,6 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // Never act with one of our own windows in front.
   await release(token);
-  // Told as each thing has really been done, for the record of the session.
-  const made = (step, amount) => {
-    if (!localOnly && token === epoch) live?.did(step, amount);
-  };
   // Waiting between steps, the person can take over like at any other time.
   const rest = async (ms) => {
     const step = driver.hypr ? 140 : 40;

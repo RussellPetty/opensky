@@ -28,7 +28,7 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 
 ## It remembers what you are doing
 
-Within a session the agent keeps a record of what you asked and what it did, so you can stop it and say “keep going”, or “no, the other one”. Stop, Esc and pauses do not clear it. Signing out or quitting the app does. The record holds your own words, the agent’s answers and a short list of what was done (never the text it typed or the keys it pressed), stays in memory on your computer, and is sent to Viato with each later request, like the rest of the conversation. So a password you put into a request is sent again with the requests after it: sign out or quit to clear it.
+Within a session the agent keeps a record of what you asked and what it did, so you can stop it and say “keep going”, or “no, the other one”. Stop, Esc and pauses do not clear it. Signing out or quitting the app does. The record holds your own words, the agent’s answers and a short list of what was done (never the text it typed or a key that types a character; named keys and shortcuts such as Enter or Cmd+V are), stays in memory on your computer, and is sent to Viato with each later request, like the rest of the conversation. So a password you put into a request is sent again with the requests after it: sign out or quit to clear it.
 
 ## Built-in commands
 

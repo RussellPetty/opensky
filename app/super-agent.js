@@ -8,6 +8,7 @@ const {
   LocalCommands,
   lookAgain,
   onePiece,
+  typedLines,
 } = require("./commands");
 const { viatoOrigin } = require("./origin");
 
@@ -116,13 +117,16 @@ function doneSoFar(done) {
   return [...done]
     .map(([s, amount]) => {
       if (s.action === "type") {
-        const all = [...s.text].length;
+        // Counted as it is typed: tabs as spaces, one break for each new line.
+        const all = [...typedLines(s.text).join("\n")].length;
         return amount >= all
           ? `typed ${all} characters`
           : `typed the first ${amount} of ${all} characters`;
       }
       if (s.action === "press")
-        return /^(?:shift\+)?.$/u.test(s.text.trim())
+        return /^(?:shift\+)*(?:space|[^\s+])$/u.test(
+          s.text.toLowerCase().replace(/\s/g, ""),
+        )
           ? "pressed a key"
           : "pressed " + s.text;
       if (s.action === "open") return "opened " + s.text;
@@ -219,26 +223,23 @@ class SuperAgent {
         { role: "assistant", content: outcomeOf(entry) },
       ]);
     if (this.log.length <= 4) return turns(this.log);
-    // Everything older, each with the same share of the room there is, so no
-    // request and no record of what was done drops out before another does.
+    // Everything older, each with the same share of the room there is. The
+    // whole of it has to fit in one message, so when it does not, the oldest go
+    // first: what is nearest is what "keep going" is about.
     const older = this.log.slice(0, -3);
-    const each = Math.max(110, Math.floor(5200 / older.length));
-    const part = Math.floor(each / 2);
+    const each = Math.max(150, Math.floor(5000 / older.length));
+    const part = Math.floor(each / 3);
+    const lines = older.map(
+      ({ asked, said, did, stopped, asks }) =>
+        `- I asked: ${asked.slice(0, part)}\n  ${stopped ? "Stopped partway" : asks ? "It asked me something back" : "Finished"}. ` +
+        (did ? `Done: ${clipped(did, part)}. ` : "") +
+        clipped(said, part),
+    );
+    const head = "Earlier in this session, oldest first:\n";
+    let size = head.length + lines.join("\n").length;
+    while (size > 5600 && lines.length > 1) size -= lines.shift().length + 1;
     return [
-      {
-        role: "user",
-        content:
-          "Earlier in this session, oldest first:\n" +
-          older
-            .slice(-Math.floor(5200 / each))
-            .map(
-              ({ asked, said, did, stopped }) =>
-                `- I asked: ${asked.slice(0, part)}\n  ${stopped ? "Stopped partway" : "Finished"}. ` +
-                (did ? `Done: ${clipped(did, Math.floor(part / 2))}. ` : "") +
-                clipped(said, Math.floor(part / 2)),
-            )
-            .join("\n"),
-      },
+      { role: "user", content: head + lines.join("\n") },
       { role: "assistant", content: "Noted." },
       ...turns(this.log.slice(-3)),
     ];
@@ -252,7 +253,7 @@ class SuperAgent {
   record(entry) {
     entry.said = shorter(entry.said || "");
     this.log.push(entry);
-    if (this.log.length > 40) this.log.splice(0, this.log.length - 40);
+    if (this.log.length > 48) this.log.splice(0, this.log.length - 48);
     return entry;
   }
   async ask(text, audio, resumed = false) {
@@ -269,6 +270,7 @@ class SuperAgent {
       text,
       done: new Map(),
       spoken: !!audio,
+      before,
     });
     let stopped = false;
     try {
@@ -281,9 +283,9 @@ class SuperAgent {
         text = await this.transcribe(audio, turn.signal);
         job.text = text;
         // Read, and so the whole of it: the shorter one is not one of its own.
+        if (turn.signal.aborted) return;
         if (text && before && this.log.includes(before))
           this.log.splice(this.log.indexOf(before), 1);
-        if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
         if (resumed) this.shortcuts.reset();
         const step = !resumed && this.shortcuts.match(text, this.language);
@@ -378,7 +380,12 @@ class SuperAgent {
           const full = together([...open.slice(read), said]);
           const whole = together([...told, said]);
           job.noted = true;
-          this.record({ asked: text, said: whole, did: doneSoFar(job.done) });
+          job.entry = this.record({
+            asked: text,
+            said: whole,
+            did: doneSoFar(job.done),
+            asks: asksSomething(said),
+          });
           this.done(full);
           return;
         }
@@ -483,19 +490,25 @@ class SuperAgent {
     const did = doneSoFar(task.done);
     // Not what the agent said along the way: nobody acted on it, and it may
     // name what it was about to type.
-    return this.record({
+    return (task.entry = this.record({
       asked: task.text,
       said: "",
       did,
       stopped: true,
       idle: !did,
       spoken: task.spoken,
-    });
+    }));
   }
   interrupt() {
+    const task = this.task;
     const entry = this.note();
-    // Spoken, and nothing done yet: what is said next may be the rest of it.
-    this.superseded = entry?.idle && entry.spoken ? entry : null;
+    // Spoken, and nothing done yet: what is said next may be the rest of it. A
+    // part that was not read before more came hands on what it was the rest of.
+    this.superseded = entry
+      ? entry.idle && entry.spoken
+        ? entry
+        : null
+      : (task?.before ?? null);
     this.turn?.abort();
     this.speech.drop();
     this.cancel();
@@ -507,9 +520,14 @@ class SuperAgent {
   }
   // Told by whoever carries the steps out, as each has really been done.
   // `amount` is how much of it, for typing that can be cut short.
-  did(step, amount = 1) {
-    const done = this.task?.done;
-    if (done) done.set(step, (done.get(step) ?? 0) + amount);
+  did(step, amount = 1, task = this.task) {
+    if (!task) return;
+    task.done.set(step, (task.done.get(step) ?? 0) + amount);
+    // Already written down, by a Stop that came first: the record follows.
+    if (task.entry) {
+      task.entry.did = doneSoFar(task.done);
+      task.entry.idle = false;
+    }
   }
   // Ends the work, not the memory of it.
   close() {
