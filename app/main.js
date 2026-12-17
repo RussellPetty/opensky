@@ -881,6 +881,22 @@ let held = -1;
 // after anything at all was done: the next picture waits for that.
 let calmAt = 0;
 let drawnAt = 0;
+// Wait for the screen to stop changing, until `until` at the latest. What was
+// done usually shows within a fraction of the time allowed for it, and waiting
+// out the rest is what makes working slow. Where the screen cannot be watched
+// the whole time is waited.
+async function still(until) {
+  const left = until - Date.now();
+  if (left <= 0) return;
+  if (driver.hypr || bar.isDestroyed()) return delay(left);
+  const seen = await capture("still", left, left + 1500).catch(() => "");
+  // Not being watched: nothing was learned, so the time is waited out.
+  if (!seen || seen.endsWith(",closed")) {
+    await delay(Math.max(0, until - Date.now()));
+    return false;
+  }
+  return true;
+}
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time. The work is simply done, the whole batch at once. Only
 // someone who turned on "Ask before it acts" is shown each part of it first.
@@ -1096,7 +1112,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     if (!localOnly && a !== "wait" && calmAt > Date.now())
-      await rest(calmAt - Date.now());
+      await during(still(calmAt));
     const pointerInput = a.includes("click") || a === "scroll";
     if (
       (pointerInput ||
@@ -1117,7 +1133,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       continue;
     }
     if (a === "copy_region") {
-      if (!localOnly && drawnAt > Date.now()) await rest(drawnAt - Date.now());
+      if (!localOnly && drawnAt > Date.now()) await during(still(drawnAt));
       // The bar had the keyboard when this was asked for: out of the picture now.
       if (visibility.park()) await delay(55);
       if (token !== epoch) throw Error("Cancelled");
@@ -1402,8 +1418,7 @@ function connect() {
       const token = epoch;
       prepare();
       await settled;
-      while (token === epoch && drawnAt > Date.now())
-        await delay(Math.min(40, Math.max(1, drawnAt - Date.now())));
+      const watched = await still(drawnAt);
       if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
       // Questions still work without it; acting needs an answer (see act).
@@ -1413,7 +1428,8 @@ function connect() {
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
-        await delay(150);
+        // Watched until it came to rest: the newest picture is that one.
+        if (!watched || attempt) await delay(150);
         if (token !== epoch) return "";
         const picture = await media("frame");
         const after = await inFront();

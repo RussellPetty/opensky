@@ -299,7 +299,40 @@ function capture() {
   return opening;
 }
 const frameCanvas = document.createElement("canvas");
+// Whether the screen has stopped changing: a small copy of it is compared with
+// the one before, some thirty times a second. Never opens the screen itself.
+async function still(most) {
+  if (!display || !video.videoWidth) return "closed";
+  const mine = shown;
+  const small = document.createElement("canvas");
+  small.width = 64;
+  small.height = 36;
+  const pen = small.getContext("2d", { willReadFrequently: true });
+  const look = () => {
+    pen.drawImage(video, 0, 0, 64, 36);
+    return pen.getImageData(0, 0, 64, 36).data;
+  };
+  const began = performance.now();
+  let last = look(),
+    changed = 0;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    if (mine !== shown || !display) return "closed";
+    const now = performance.now(),
+      next = look();
+    let moved = 0;
+    for (let i = 1; i < next.length; i += 4)
+      moved += Math.abs(next[i] - last[i]);
+    last = next;
+    if (moved > 64 * 36 * 1.5) changed = now;
+    if (now - began >= most) return "most";
+    // Something happened and has come to rest, or nothing is going to.
+    if (changed ? now - changed >= 80 : now - began >= 120)
+      return changed ? "settled" : "unchanged";
+  }
+}
 async function media(kind, arg, id) {
+  if (kind === "still") return "data:image/still," + (await still(arg));
   const mine = shown;
   await capture();
   // Cancelled while the screen was being opened.

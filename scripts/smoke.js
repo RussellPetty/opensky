@@ -443,6 +443,7 @@ if (process.platform === "linux") {
       },
       "Filled in.",
     );
+    const timed = Date.now();
     await run(bar, 'input.value="Fill it in"; $("command").requestSubmit()');
     await until(
       bar,
@@ -455,7 +456,11 @@ if (process.platform === "linux") {
         sentKeys.map((keys) => keys.replace(/ --\S+( -$)?/g, "")),
         ["key Tab", "type 0", "key shift+Return", "type 0", "key Return"],
       );
-    console.log("The work was done without asking");
+    console.log(
+      "The work was done without asking, three steps and the look after in",
+      Date.now() - timed,
+      "ms",
+    );
     // A question is the exception: what came with it waits for the answer.
     count = chats();
     sentKeys.length = 0;
