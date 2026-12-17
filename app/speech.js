@@ -84,7 +84,13 @@ class Speech {
     this.levels.push(level(data));
     if (this.levels.length > 250) this.levels.shift();
     const floor = this.levels.length < 50 ? 0 : Math.min(...this.levels);
-    const loud = isLoud(data, floor);
+    // And against the voice itself. A microphone turns itself up when nobody is
+    // speaking, and a room has its sounds: next to someone who has just spoken,
+    // those are quiet, whatever their level. The memory of the voice fades over
+    // some twenty seconds.
+    const now = this.levels.at(-1);
+    this.voice = Math.max(now, (this.voice || 0) * 0.9993);
+    const loud = isLoud(data, floor) && now > this.voice * 0.35;
     this.silence = loud && this.active ? 0 : this.silence + 1;
     // What is left of a sentence that was called off or was too long.
     if (this.full) {

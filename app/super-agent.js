@@ -181,7 +181,8 @@ class SuperAgent {
         // or a question the agent asked. This may be what changes it.
         if (this.task?.text || this.log.length) this.unheard = true;
         this.interrupt(true);
-        this.status("Listening…");
+        // Said, so the person can see their voice is getting through.
+        this.status("Hearing you…");
       },
       (audio, resumed) => this.ask(null, audio, resumed),
       this.prepare,
@@ -317,7 +318,7 @@ class SuperAgent {
         this.arm();
         const heard = (await this.heard?.()) ?? true;
         if (turn.signal.aborted) return;
-        this.status("Listening…");
+        this.status("Understanding…");
         text = await this.transcribe(audio, turn.signal);
         job.text = text;
         // Read, and so the whole of it: the shorter one is not one of its own.

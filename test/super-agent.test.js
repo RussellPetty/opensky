@@ -614,6 +614,35 @@ test("a steady hum is not speech, and what stands out from it is", async () => {
   assert.equal(log.heard.length, before + 1);
 });
 
+test("what a microphone turns up after someone stops is still quiet", async () => {
+  const { client, log, tick } = talk();
+  const say = (level, count) => {
+    for (let n = 0; n < count; n++) {
+      const data = Buffer.alloc(640);
+      const now = level + (n % 2 ? 30 : -30);
+      for (let i = 0; i < data.length; i += 2) data.writeInt16LE(now, i);
+      client.audio(data);
+    }
+  };
+  say(60, 100); // a quiet room
+  say(5000, 50); // "open my downloads"
+  // The room, brought up by the microphone to a fifth of the voice, and well
+  // over what used to count as speech.
+  say(1000, 100);
+  await tick();
+  // It was heard to its end, once, and what follows does not call it off.
+  assert.equal(log.heard.length, 1);
+  assert.ok(log.heard[0].blocks <= 40 + 50 + 20);
+  say(1000, 200);
+  await tick();
+  assert.equal(log.heard.length, 1);
+  // Someone speaking again is still heard.
+  say(4000, 30);
+  say(1000, 30);
+  await tick();
+  assert.equal(log.heard.length, 2);
+});
+
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);
