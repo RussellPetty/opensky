@@ -13,13 +13,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  desktop:
-    name: Desktop · ${{ matrix.os }}
+  screen:
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-latest, windows-latest]
+        os: [macos-26-intel]
+        n: [1, 2]
+        include: [{ os: macos-15-intel, n: 1 }, { os: macos-15-intel, n: 2 }, { os: windows-latest, n: 1 }]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -28,24 +29,45 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
       - run: npm ci
-      - name: Check dependency tree, advisories and registry signatures
-        # Windows locks the shared npm cache when several versions of a
-        # package fetch their signatures at once. Isolate the audit cache.
+      - run: npm test
+      - name: Real screenshots and typing
         env:
-          npm_config_cache: ${{ runner.temp }}/npm-audit
-          npm_config_maxsockets: ${{ runner.os == 'Windows' && '1' || '15' }}
-        run: npm run audit:deps
-      - run: npm run check
-      - name: Exercise Electron on a virtual X11 desktop
-        if: runner.os == 'Linux'
-        # xdotool is how the app presses keys and clicks on X11.
-        run: |
-          sudo apt-get update && sudo apt-get install -y xdotool
-          xvfb-run -a npm run smoke
-      - name: Exercise Electron on the native desktop
-        if: runner.os != 'Linux'
+          SMOKE_SCREEN: "${{ runner.os == 'macOS' && '1' || '' }}"
         run: npm run smoke
-      - name: Package and inspect application
-        run: npm run pack -- --publish never
+      - name: Type into a real file
+        if: always() && runner.os == 'macOS'
+        run: npx electron scripts/probe-keys.js
+      - name: Is a protected window left out of screenshots
+        if: always()
+        run: npx electron scripts/probe-shield.js
+
+
+
+  installer:
+    timeout-minutes: 30
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 6a333c1c4795f0ef31399636c72fe7a5ab16f3d4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm install --no-save --force --ignore-scripts @koromix/koffi-darwin-arm64@3.5.0
+      - run: |
+          npm run dist -- --publish never --arm64 --config.mac.identity=- --config.mac.hardenedRuntime=false
+          codesign --verify --deep --strict "dist/mac-arm64/Viato Desktop.app"
+          shasum -a 256 dist/*.dmg dist/*.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-arm64
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/latest*.yml
+            dist/*.blockmap

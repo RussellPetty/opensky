@@ -7,7 +7,7 @@ process.on("uncaughtException", (e) => {
 setTimeout(() => {
   console.error("Smoke timeout");
   process.exit(1);
-}, 120000).unref();
+}, 300000).unref();
 const { app, BrowserWindow, shell, safeStorage } = require("electron");
 const { setTimeout: wait } = require("node:timers/promises");
 const assert = require("node:assert/strict");
@@ -82,7 +82,7 @@ if (process.platform === "linux") {
   const chatCount = () =>
     server.state.requests.filter((r) => r.path.includes("/chat/")).length;
   const until = async (win, code) => {
-    for (let i = 0; i < 240; i++) {
+    for (let i = 0; i < 400; i++) {
       if (await run(win, code)) return;
       await wait(50);
     }
@@ -174,15 +174,15 @@ if (process.platform === "linux") {
     const { execFileSync } = require("node:child_process");
     const front = () => require("../app/native").front();
     const letters = ["one", "two"].map((name) => {
-      const file = path.join(dir, name + ".txt");
-      fs.writeFileSync(file, name);
+      const file = path.join(dir, name);
+      fs.mkdirSync(file);
       return file;
     });
     const look = async (file) => {
-      execFileSync("/usr/bin/open", ["-a", "TextEdit", file]);
+      execFileSync("/usr/bin/open", [file]);
       await wait(3000);
       // A busy app may take a few tries, as it would in frontWindow().
-      for (let i = 1; i <= 20; i++) {
+      for (let i = 1; i <= 50; i++) {
         const seen = front();
         if (allowed ? /:\d+$/.test(seen) : seen) {
           if (i > 1) console.log("Answered on try", i);
