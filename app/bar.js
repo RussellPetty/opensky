@@ -348,7 +348,7 @@ async function still(most) {
 // for. A screen that sends none at all for a moment has not changed, and the
 // frame there is counts. Says whether the frame is known to be that new: one
 // that is not gets taken again before anything is done because of it.
-function fresh() {
+function fresh(quiet = 90) {
   const asked = performance.now();
   return new Promise((resolve) => {
     let handle,
@@ -359,7 +359,8 @@ function fresh() {
       video.cancelVideoFrameCallback(handle);
       resolve(sure);
     };
-    const idle = setTimeout(() => end(!stale), 90);
+    // How long nothing has to come before the screen is taken to be at rest.
+    const idle = setTimeout(() => end(!stale), quiet);
     const most = setTimeout(() => end(false), 400);
     const next = (now, frame) => {
       // Without a time of its own, a frame is taken to be a little older than
@@ -397,7 +398,7 @@ async function media(kind, arg, id) {
     });
     return blob.arrayBuffer();
   }
-  const sure = await fresh();
+  const sure = await fresh(kind === "frame" && arg > 0 ? arg : 90);
   if (mine !== shown || !display) throw Error("Cancelled");
   const { videoWidth: w, videoHeight: h } = video;
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;

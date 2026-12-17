@@ -879,6 +879,8 @@ let linesIn = -1;
 // The request where a text with line breaks was refused or put off. What comes
 // after may be only part of it, and there is no telling when it is complete.
 let held = -1;
+// Where and when the last click went.
+let clicked = { x: -1, y: -1, at: 0 };
 // Until when another window may still come up after a click or shortcut: the next
 // step waits for that. And until when what is on the screen may still be changing
 // after anything at all was done: the next picture waits for that.
@@ -1324,6 +1326,13 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (a.includes("click")) {
+      // Two clicks of their own on one spot are not a double click.
+      const again =
+        clicked.x === last.x && clicked.y === last.y && a === "click"
+          ? clicked.at + 550 - Date.now()
+          : 0;
+      if (again > 0) await rest(again);
+      clicked = { ...last, at: Date.now() };
       live?.begun();
       await driver.click(
         last,
@@ -1449,13 +1458,13 @@ function connect() {
       const inFront = () => frontWindow().catch(() => "unknown");
       let front = await inFront();
       if (token !== epoch) return "";
-      let watched = await still(drawnAt);
+      await still(drawnAt);
       if (token !== epoch) return "";
       // Something else may have come to the front meanwhile, and gone again.
       const since = await inFront();
       if (token !== epoch) return "";
-      if (since !== front) watched = false;
       front = since;
+      const plain = (picture) => picture.replace(/#old$/, "");
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
@@ -1465,9 +1474,20 @@ function connect() {
         // the picture is also checked for being newer, but that cannot be
         // known for a screen that is sending nothing.
         await delay(150);
+        // And one more look at the window, right before the picture.
+        const now = await inFront();
         if (token !== epoch) return "";
-        const taken = await media("frame");
-        const picture = taken.replace(/#old$/, "");
+        if (now !== front) {
+          seenWindow = "changed";
+          front = now;
+          if (attempt === 2) return media("frame").then(plain);
+          continue;
+        }
+        // A screen that sends nothing is only taken to be at rest once the time
+        // it always had has passed since the last thing was done.
+        const quiet = Math.max(90, Math.min(400, drawnAt + 150 - Date.now()));
+        const taken = await media("frame", quiet);
+        const picture = plain(taken);
         const after = await inFront();
         if (token !== epoch) return "";
         // Only a picture known to be newer than the look at the window stands
