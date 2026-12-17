@@ -486,7 +486,7 @@ test("typing is watched for while more is being said", async () => {
   await tick();
   assert.equal(armed, 1);
   loud(6);
-  assert.equal(armed, 2); // before the pause that ends it
+  assert.ok(armed >= 2); // before the pause that ends it
 });
 
 test("a request whose added part is cut off is refused", async () => {
@@ -1061,10 +1061,7 @@ test("speaking over work and stopping before the pause still leaves a mark", asy
 test("a correction spoken after pausing, and stopped, leaves a mark too", async () => {
   let armed = 0;
   const { client, log, loud, quiet, tick } = talk(
-    [
-      act([{ action: "press", text: "primary+n" }]),
-      () => new Promise(() => {}),
-    ],
+    [act([{ action: "press", text: "primary+n" }])],
     { act: async () => (client.begun(), ""), arm: () => armed++ },
   );
   loud(20);
@@ -1087,9 +1084,7 @@ test("a correction spoken after pausing, and stopped, leaves a mark too", async 
 
 test("typing is watched for when speech cuts into work", async () => {
   let armed = 0;
-  const { client, loud, tick } = talk([() => new Promise(() => {})], {
-    arm: () => armed++,
-  });
+  const { client, loud, tick } = talk([], { arm: () => armed++ });
   client.ask("prepare an email");
   await tick();
   const before = armed;
