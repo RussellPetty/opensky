@@ -26,6 +26,10 @@ You need a Viato account with a Super Agent. If you don't have one yet, the app 
 - With that setting off, the agent simply does the work. It is told to do what you asked without asking again, including signing in with details you gave it and sending or buying when that is what you asked for, and to ask only before something that cannot be undone and that you did not ask for. When the app sees that it is asking something, nothing happens until you answer. That is not a guarantee: for anything that matters, turn the setting on.
 - A model can still misread a screen or be misled by what is on it, so watch what it does and keep private windows closed. [More in SECURITY.md](SECURITY.md).
 
+## It remembers what you are doing
+
+Within a session the agent keeps a record of what you asked and what it did, so you can stop it and say “keep going”, or “no, the other one”. Stop, Esc and pauses do not clear it. Signing out or quitting the app does. The record stays on your computer and is sent to Viato with each request, like the rest of the conversation.
+
 ## Built-in commands
 
 Typed, these run instantly on your computer, use no tokens and send nothing to Viato. Spoken, the audio is first sent to Viato to be turned into text, and a command said in one go then runs on your computer without involving the agent. If more is heard before it runs, it goes to the agent instead.

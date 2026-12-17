@@ -109,6 +109,16 @@ const shorter = (text) =>
     ? text
     : text.slice(0, 1990) + "\n[…]\n" + text.slice(-1990);
 
+// One step, in a few words, for the record of what was done.
+const brief = (s) =>
+  s.action === "type"
+    ? `typed “${s.text.length > 80 ? s.text.slice(0, 80) + "…" : s.text}”`
+    : ["press", "open"].includes(s.action)
+      ? `${s.action === "press" ? "pressed" : "opened"} ${s.text}`
+      : s.action.replaceAll("_", " ");
+const clipped = (text, most) =>
+  text.length <= most ? text : "…" + text.slice(-most);
+
 class SuperAgent {
   // Speech is transcribed by Viato at this rate.
   static rate = 16000;
@@ -119,7 +129,10 @@ class SuperAgent {
     this.key = key;
     this.request = request;
     this.origin = callbacks.origin || viatoOrigin();
-    this.history = [];
+    // What was asked and what came of it, oldest first. It belongs to whoever
+    // made this client, so it outlives a Stop: someone at a computer does not
+    // forget what they were doing because they were interrupted.
+    this.log = callbacks.memory ?? [];
     this.rate = SuperAgent.rate;
     this.speech = new Speech(
       () => {
@@ -170,13 +183,55 @@ class SuperAgent {
   }
   // `resumed` is set when the request was added to after a pause. What was added
   // may be a correction, so it is for the agent to understand, never a shortcut.
+  // The conversation so far as the agent gets it: the last few exchanges as they
+  // were, and before them everything older in one summary. It has to stay
+  // small: twenty steps of a request are sent along with it.
+  recall() {
+    const turns = (entries) =>
+      entries.flatMap(({ asked, outcome }) => [
+        { role: "user", content: asked },
+        { role: "assistant", content: outcome },
+      ]);
+    if (this.log.length <= 4) return turns(this.log);
+    const older = this.log.slice(0, -3);
+    return [
+      {
+        role: "user",
+        content: clipped(
+          "Earlier in this session, oldest first:\n" +
+            older
+              .map(
+                ({ asked, outcome }) =>
+                  `- I asked: ${asked.slice(0, 300)}\n  What came of it: ${clipped(outcome, 400)}`,
+              )
+              .join("\n"),
+          5000,
+        ),
+      },
+      { role: "assistant", content: "Noted." },
+      ...turns(this.log.slice(-3)),
+    ];
+  }
+  get history() {
+    return this.log.flatMap(({ asked, outcome }) => [
+      { role: "user", content: asked },
+      { role: "assistant", content: outcome },
+    ]);
+  }
+  record(asked, outcome, stopped = false) {
+    // Said again with more added to it: the longer one is the request.
+    const last = this.log.at(-1);
+    if (last?.stopped && asked.startsWith(last.asked)) this.log.pop();
+    this.log.push({ asked, outcome: shorter(outcome), stopped });
+    if (this.log.length > 40) this.log.splice(0, this.log.length - 40);
+  }
   async ask(text, audio, resumed = false) {
     this.note();
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
     // Marked once something was really done: from then on a task is under way.
-    const job = (this.task = { under: false, text });
+    const job = (this.task = { under: false, text, did: [], told: [] });
     let stopped = false;
     try {
       if (audio) {
@@ -203,7 +258,7 @@ class SuperAgent {
       }
       // Viato supplies the agent's instructions and its one tool. The app
       // sends the conversation, the platform and the person's own wishes.
-      const messages = [...this.history];
+      const messages = this.recall();
       // One id per request, so the server can bill and cap the whole task.
       const task = crypto.randomUUID();
       // What the agent said along with something that needs no approval, such as
@@ -281,11 +336,17 @@ class SuperAgent {
           // Shown is what has not been read yet. Remembered is all of it.
           const full = together([...open.slice(read), said]);
           const whole = together([...told, said]);
-          this.history = [
-            ...this.history,
-            { role: "user", content: text },
-            { role: "assistant", content: shorter(whole) },
-          ].slice(-8);
+          job.noted = true;
+          this.record(
+            text,
+            [
+              job.did.length &&
+                "(Did: " + clipped(job.did.join(", "), 1200) + ")",
+              whole,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          );
           this.done(full);
           return;
         }
@@ -317,12 +378,18 @@ class SuperAgent {
         if (said) {
           open.push(said);
           told.push(said);
+          job.told.push(said);
         }
         const result = await this.act(
           steps,
           false,
           acts ? open.join("\n") : "",
         );
+        if (
+          !/^(?:Not done|Stopped)/.test(String(result)) &&
+          result !== onePiece
+        )
+          job.did.push(...steps.filter((s) => s.action !== "wait").map(brief));
         // Refused before anything was shown or done, so nothing counts as read.
         const refused = result === onePiece;
         // Only an approval puts the words in front of the person on the way.
@@ -381,20 +448,23 @@ class SuperAgent {
       }
     }
   }
-  // A task called off partway is kept in mind, at once: what comes next may be
-  // about it ("no, the other one").
+  // A task called off partway is kept in mind, at once, with what was done so
+  // far: what comes next may be "no, the other one" or "keep going".
   note(task = this.task) {
     if (task === this.task) this.task = null;
-    if (!task?.under || !task.text || task.noted) return;
+    if (!task?.text || task.noted) return;
     task.noted = true;
-    this.history = [
-      ...this.history,
-      { role: "user", content: task.text },
-      {
-        role: "assistant",
-        content: "(The user stopped this before it was finished.)",
-      },
-    ].slice(-8);
+    this.record(
+      task.text,
+      [
+        "(This was stopped before it was finished.)",
+        task.did.length
+          ? "Done so far: " + clipped(task.did.join(", "), 1200)
+          : "Nothing had been done yet.",
+        ...task.told.slice(-2),
+      ].join("\n"),
+      true,
+    );
   }
   interrupt() {
     this.note();
@@ -407,10 +477,11 @@ class SuperAgent {
     if (this.task) this.task.under = true;
     this.speech.settle();
   }
+  // Ends the work, not the memory of it.
   close() {
+    this.note();
     this.turn?.abort();
     this.speech.reset();
-    this.history = [];
   }
   fail(message, action) {
     this.close();

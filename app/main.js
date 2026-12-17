@@ -237,8 +237,12 @@ function withoutAccount(current) {
     delete next[key];
   return next;
 }
+// What was asked and done this session. It stays through Stop and pauses, and
+// goes with the account.
+const memory = [];
 function signOutLocally() {
   account++;
+  memory.length = 0;
   profileSeen = ++profileTurn;
   endPanelChecks();
   // In memory first: signed out means signed out, even if the disk is full.
@@ -286,6 +290,8 @@ handle("signIn", PANEL, async () => {
     // however the previous one ended.
     live?.close();
     live = null;
+    // A sign-in starts with nothing remembered from whoever was here before.
+    memory.length = 0;
     write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
     account++;
   } catch (e) {
@@ -1316,6 +1322,7 @@ function connect() {
   }
   return (live = new SuperAgent(key, {
     prepare,
+    memory,
     language: languageCode(config.language),
     fast: () => !!config.fast,
     preferences: [languageInstructions(config.language), config.preferences]

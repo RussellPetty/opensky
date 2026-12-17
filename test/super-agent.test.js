@@ -700,7 +700,7 @@ test("what the agent said along the way is part of the answer", async () => {
   await client.ask("find a slot");
   const full = "The earliest slot is Tuesday.\nShall I book it?";
   assert.deepEqual(events.at(-1), ["done", full]);
-  assert.equal(client.history.at(-1).content, full);
+  assert.equal(client.history.at(-1).content, "(Did: scroll, scroll)\n" + full);
 });
 
 test("what was read in an approval is still remembered", async () => {
@@ -715,7 +715,7 @@ test("what was read in an approval is still remembered", async () => {
   assert.deepEqual(events.at(-1), ["done", "Unpaid: #123\nShall I book it?"]);
   assert.equal(
     client.history.at(-1).content,
-    "Jo is free on Tuesday.\nUnpaid: #12\nUnpaid: #123\nShall I book it?",
+    "(Did: scroll)\nJo is free on Tuesday.\nUnpaid: #12\nUnpaid: #123\nShall I book it?",
   );
 });
 
@@ -759,7 +759,7 @@ test("a task that was called off is remembered for what comes next", async () =>
   await client.ask("no, the other one");
   const sent = calls[2].body.messages;
   assert.equal(sent[0].content, "open the first invoice");
-  assert.match(sent[1].content, /stopped this before it was finished/);
+  assert.match(sent[1].content, /stopped before it was finished/);
   // So is one the person stopped by taking over.
   const taken = setup([act([{ action: "scroll", dy: 100 }])], {
     act: async () => {
@@ -792,7 +792,46 @@ test("a finished task is not noted as called off, and a correction sees the one 
   await client.ask("no, the other one");
   const sent = calls.at(-1).body.messages;
   assert.equal(sent.at(-3).content, "open the first invoice");
-  assert.match(sent.at(-2).content, /stopped this before it was finished/);
+  assert.match(sent.at(-2).content, /stopped before it was finished/);
+});
+
+test("stopping does not wipe what was being done, and keep going has it all", async () => {
+  const memory = [];
+  const make = (replies) => setup(replies, { memory, act: async () => "" });
+  const first = make([
+    act([
+      { action: "click", x: 10, y: 10 },
+      { action: "type", text: "Quarterly report" },
+    ]),
+    () => new Promise(() => {}),
+  ]);
+  first.client.ask("write up the quarterly report in Notes");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  first.client.close(); // Stop, or Esc
+  // A new client, as after Stop: the same memory.
+  const next = make([answer("Carrying on.")]);
+  await next.client.ask("keep going");
+  const sent = next.calls[0].body.messages;
+  assert.equal(sent[0].content, "write up the quarterly report in Notes");
+  assert.match(sent[1].content, /stopped before it was finished/);
+  assert.match(sent[1].content, /Done so far: click, typed “Quarterly report”/);
+  assert.match(sent[2].content[0].text, /^keep going/);
+});
+
+test("a long session stays within what one request may carry", async () => {
+  const memory = [];
+  const { client, calls } = setup(
+    Array.from({ length: 31 }, (_, i) => answer("Answer " + i)),
+    { memory },
+  );
+  for (let i = 0; i < 31; i++) await client.ask("Question " + i);
+  const sent = calls.at(-1).body.messages;
+  // A summary of what is older, three exchanges as they were, and this one.
+  assert.equal(sent.length, 9);
+  assert.match(sent[0].content, /Earlier in this session/);
+  assert.match(sent[0].content, /I asked: Question 0\n/);
+  assert.match(sent[0].content, /What came of it: Answer 26/);
+  assert.equal(sent[2].content, "Question 27");
 });
 
 test("a question mark in an address or in quotes is not a question", async () => {
@@ -1201,7 +1240,7 @@ test("a yes covers what ran; the rest of the same request is asked about again",
   // Already read in the question, so not said again with the answer.
   assert.equal(
     client.history.at(-1).content,
-    "I will send this to Alex.\nSent.",
+    "(Did: typed “hi”, pressed enter, pressed enter)\nI will send this to Alex.\nSent.",
   );
 });
 
