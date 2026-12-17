@@ -484,9 +484,10 @@ test("typing is watched for while more is being said", async () => {
   loud(20);
   quiet(20);
   await tick();
-  assert.equal(armed, 1);
+  const first = armed; // when the words were out, and when they were sent
+  assert.ok(first >= 1);
   loud(6);
-  assert.ok(armed >= 2); // before the pause that ends it
+  assert.ok(armed > first); // before the pause that ends it
 });
 
 test("a request whose added part is cut off is refused", async () => {
@@ -1073,11 +1074,21 @@ test("a correction spoken after pausing, and stopped, leaves a mark too", async 
   quiet(60);
   const before = armed;
   loud(100); // the correction
-  // Nothing is under way, so typing meanwhile is the person's own business.
   assert.equal(armed, before);
+  quiet(10); // finished speaking: now typing is taking over
+  assert.equal(armed, before + 1);
   client.interrupt(); // Esc
   assert.deepEqual(
     client.log.map((entry) => !!entry.missed),
+    [false, true],
+  );
+  // The same after a question from the agent, with nothing stopped.
+  const asked = talk([answer("Should I send it to Alex now?")]);
+  await asked.client.ask("Send the tax documents to Alex.");
+  asked.loud(100);
+  asked.client.interrupt();
+  assert.deepEqual(
+    asked.client.log.map((entry) => !!entry.missed),
     [false, true],
   );
 });

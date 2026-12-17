@@ -136,7 +136,9 @@ function quartz() {
       const window = pid > 0 ? windowOf(pid) : "";
       return window && pid + ":" + window;
     },
-    typing: () => idle(1, 10) < 0.032,
+    // Longer than the time between two looks, late ones included, so no key
+    // falls in between. Our own keys are not counted here (see `emit`).
+    typing: () => idle(1, 10) < 0.075,
     move: (p) => emit(mouse(null, 5, p, 0)),
     click(p, button, count) {
       const right = button === "right";
