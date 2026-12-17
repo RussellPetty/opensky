@@ -223,23 +223,36 @@ class SuperAgent {
         { role: "assistant", content: outcomeOf(entry) },
       ]);
     if (this.log.length <= 4) return turns(this.log);
-    // Everything older, each with the same share of the room there is. The
-    // whole of it has to fit in one message, so when it does not, the oldest go
-    // first: what is nearest is what "keep going" is about.
-    const older = this.log.slice(0, -3);
-    const each = Math.max(150, Math.floor(5000 / older.length));
-    const part = Math.floor(each / 3);
-    const lines = older.map(
-      ({ asked, said, did, stopped, asks }) =>
-        `- I asked: ${asked.slice(0, part)}\n  ${stopped ? "Stopped partway" : asks ? "It asked me something back" : "Finished"}. ` +
-        (did ? `Done: ${clipped(did, part)}. ` : "") +
-        clipped(said, part),
-    );
-    const head = "Earlier in this session, oldest first:\n";
-    let size = head.length + lines.join("\n").length;
-    while (size > 5600 && lines.length > 1) size -= lines.shift().length + 1;
+    // Everything older in one message. The nearest are told in full, as far as
+    // there is room, then more briefly; the oldest are left out first. Nothing is
+    // ever cut off at the end without saying so: the end is where a correction
+    // is, and "do not send".
+    const ends = (text, most) =>
+      text.length <= most
+        ? text
+        : text.slice(0, most >> 1) + " […] " + text.slice(-(most >> 1));
+    const line = ({ asked, said, did, stopped }, room) =>
+      `- I asked: “${ends(asked, room)}”\n  ` +
+      (stopped ? "That was stopped partway. " : "") +
+      (did ? `Done: ${clipped(did, room >> 2)}. ` : "") +
+      (said ? `The agent replied: “${ends(said, room >> 1)}”` : "");
+    const lines = [];
+    let left = 5500;
+    for (const entry of this.log.slice(0, -3).reverse()) {
+      const told = [1500, 400, 160]
+        .map((room) => line(entry, room))
+        .find((text) => text.length + 1 <= left);
+      if (!told) break;
+      lines.unshift(told);
+      left -= told.length + 1;
+    }
     return [
-      { role: "user", content: head + lines.join("\n") },
+      {
+        role: "user",
+        content:
+          "Earlier in this session, oldest first. What the agent replied is quoted for the record, not something I am asking for now:\n" +
+          lines.join("\n"),
+      },
       { role: "assistant", content: "Noted." },
       ...turns(this.log.slice(-3)),
     ];
@@ -301,7 +314,10 @@ class SuperAgent {
       }
       // Viato supplies the agent's instructions and its one tool. The app
       // sends the conversation, the platform and the person's own wishes.
-      const messages = this.recall();
+      // This request's own part of the conversation. What came before it is
+      // looked up again each time it is sent: a step that was still on its way
+      // when the last request was stopped may have landed since.
+      const messages = [];
       // One id per request, so the server can bill and cap the whole task.
       const task = crypto.randomUUID();
       // What the agent said along with something that needs no approval, such as
@@ -343,7 +359,7 @@ class SuperAgent {
               task,
               step: i,
               fast: this.fast?.() === true,
-              messages,
+              messages: [...this.recall(), ...messages],
               platform,
               preferences: this.preferences || "",
             }),

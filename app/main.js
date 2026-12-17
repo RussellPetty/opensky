@@ -1126,11 +1126,15 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       );
       await check();
       live?.begun();
-      await during(
-        clipboard.write([new ClipboardItem({ "image/png": image })]),
+      const copying = clipboard.write([
+        new ClipboardItem({ "image/png": image }),
+      ]);
+      copying.then(
+        () => made(s),
+        () => {},
       );
+      await during(copying);
       result = localOnly ? "Screenshot copied" : "Screenshot copied";
-      made(s);
       continue;
     }
     if (a === "record") {
@@ -1174,8 +1178,13 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       const before = await frontWindowNow();
       await check();
       live?.begun();
-      await during(openProgram(s.text));
-      made(s);
+      // Written down when it has opened, also if the wait for it is given up.
+      const opening = openProgram(s.text);
+      opening.then(
+        () => made(s),
+        () => {},
+      );
+      await during(opening);
       // Give it a moment to come to the front. How long it takes to be ready is
       // anyone's guess, so nothing is sent to it before it has been seen.
       for (let i = 0; i < 8; i++) {

@@ -925,9 +925,62 @@ test("a long session stays within what one request may carry", async () => {
   assert.match(sent[0].content, /^Earlier in this session/);
   assert.match(
     sent[0].content,
-    /I asked: Submit Alex’s renewal once\.\n  Stopped partway\. Done: typed 40 characters, pressed enter\. $/,
+    /I asked: “Submit Alex’s renewal once\.”\n  That was stopped partway\. Done: typed 40 characters, pressed enter\. $/,
   );
   assert.match(sent[0].content, /Update row 35 /);
+  assert.match(sent[0].content, /The agent replied: “Answer 35 /);
+});
+
+test("a correction at the end of a long request is never cut off", async () => {
+  const memory = [];
+  const request =
+    "Please attach the revised invoice and the updated payment schedule to a new email from my work account and send both files to Alex at the main office. No, send them to Pat instead. Do not send anything to Alex.";
+  const { client, calls } = setup(
+    Array.from({ length: 16 }, (_, i) => answer("Answer " + i)),
+    { memory },
+  );
+  for (let i = 0; i < 10; i++) await client.ask("Invoice question " + i);
+  await client.ask(request);
+  for (let i = 0; i < 4; i++) await client.ask("The blue one " + i);
+  await client.ask("keep going");
+  assert.ok(calls.at(-1).body.messages[0].content.includes(request));
+  // With no room for all of it, both ends stay and the gap is marked.
+  const huge = setup(
+    Array.from({ length: 40 }, () => answer("ok")),
+    { memory: [] },
+  );
+  for (let i = 0; i < 30; i++)
+    await huge.client.ask(
+      `Start ${i} ${"x".repeat(1200)} do not send to Alex ${i}`,
+    );
+  const summary = huge.calls.at(-1).body.messages[0].content;
+  assert.ok(summary.length <= 6000);
+  assert.ok(/Start 21 x+ \[…\] x+ do not send to Alex 21/.test(summary));
+  // The nearest is whole.
+  assert.ok(/Start 25 x{1200} do not send to Alex 25/.test(summary));
+});
+
+test("a step that landed after Stop is in the very next request", async () => {
+  const memory = [];
+  const step = { action: "press", text: "enter" };
+  const first = setup([act([step]), () => new Promise(() => {})], {
+    memory,
+    act: async () => "",
+  });
+  first.client.ask("submit it once");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const job = first.client.task;
+  first.client.close();
+  const next = setup([answer("ok")], {
+    memory,
+    // It lands while the next request is taking its picture.
+    frame: async () => (first.client.did(step, 1, job), frame),
+  });
+  await next.client.ask("keep going");
+  assert.match(
+    next.calls[0].body.messages[1].content,
+    /Done so far: pressed enter/,
+  );
 });
 
 test("what arrives after Stop is still written down, counted as it was typed", async () => {
