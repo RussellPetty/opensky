@@ -359,16 +359,17 @@ function fresh() {
       video.cancelVideoFrameCallback(handle);
       resolve(sure);
     };
-    let idle = setTimeout(() => end(!stale), 90);
+    const idle = setTimeout(() => end(!stale), 90);
     const most = setTimeout(() => end(false), 400);
     const next = (now, frame) => {
       // Without a time of its own, a frame is taken to be a little older than
       // its arrival.
       if ((frame.captureTime ?? now - 60) >= asked) return end(true);
       // One from before: the screen is changing, so wait for the next.
+      // Frames are coming, so a newer one will: it is waited for as long as
+      // there is.
       stale = true;
       clearTimeout(idle);
-      idle = setTimeout(() => end(false), 90);
       handle = video.requestVideoFrameCallback(next);
     };
     handle = video.requestVideoFrameCallback(next);

@@ -1147,9 +1147,21 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       // The bar had the keyboard when this was asked for: out of the picture now.
       if (visibility.park()) await delay(55);
       if (token !== epoch) throw Error("Cancelled");
-      // The window it is of, looked at as late as can be.
-      if (await moved()) return switched(stoppedEarly);
-      const data = (await during(media("crop", s))).replace(/#old$/, "");
+      // The window it is of, looked at as late as can be, and time for the
+      // frames to catch up with that look. A picture that may still be older
+      // is taken once more, and then not used.
+      let data = "";
+      for (let attempt = 0; ; attempt++) {
+        if (await moved()) return switched(stoppedEarly);
+        await check();
+        await rest(150);
+        data = await during(media("crop", s));
+        if (!data.endsWith("#old")) break;
+        if (attempt)
+          throw Error(
+            "Couldn’t get a current picture of the screen. Try again.",
+          );
+      }
       await check();
       if (await moved()) return switched(stoppedEarly);
       const prefix = "data:image/png;base64,";
@@ -1448,9 +1460,11 @@ function connect() {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
         // Watched until it came to rest: the newest picture is that one.
-        // The picture itself is taken from a frame newer than that look. On
-        // another try, the screen gets a moment first.
-        if (!watched || attempt) await delay(150);
+        // Frames reach the app a moment after they are taken, so the newest one
+        // can be from before that look. Time for it to catch up, every time:
+        // the picture is also checked for being newer, but that cannot be
+        // known for a screen that is sending nothing.
+        await delay(150);
         if (token !== epoch) return "";
         const taken = await media("frame");
         const picture = taken.replace(/#old$/, "");
