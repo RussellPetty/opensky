@@ -579,6 +579,9 @@ function arm() {
 }
 let requestId = 0;
 const requests = new Map();
+// The ones that need the screen opened. Watching it come to rest never does.
+const capturing = () =>
+  [...requests].filter(([, r]) => r.kind !== "still").map(([id]) => id);
 // The header of a WebM file: its signature, then the document type by name.
 const isWebm = (data) => {
   const head = Buffer.from(data, 0, Math.min(64, data.byteLength));
@@ -889,13 +892,16 @@ async function still(until) {
   const left = until - Date.now();
   if (left <= 0) return;
   if (driver.hypr || bar.isDestroyed()) return delay(left);
-  const seen = await capture("still", left, left + 1500).catch(() => "");
+  // No longer than the wait it stands in for, whatever becomes of the watching.
+  const seen = await Promise.race([
+    capture("still", left, left + 5000).catch(() => ""),
+    delay(left + 60).then(() => ""),
+  ]);
   // Not being watched: nothing was learned, so the time is waited out.
-  if (!seen || seen.endsWith(",closed")) {
+  if (!seen || seen.endsWith(",closed"))
     await delay(Math.max(0, until - Date.now()));
-    return false;
-  }
-  return true;
+  // Only then is the newest picture known to be of the screen at rest.
+  return /,(?:settled|unchanged)$/.test(seen);
 }
 // `spoken` is set for a built-in command that came from speech: what heard()
 // saw at the time. The work is simply done, the whole batch at once. Only
@@ -1134,6 +1140,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "copy_region") {
       if (!localOnly && drawnAt > Date.now()) await during(still(drawnAt));
+      if (token !== epoch) throw Error("Cancelled");
       // The bar had the keyboard when this was asked for: out of the picture now.
       if (visibility.park()) await delay(55);
       if (token !== epoch) throw Error("Cancelled");
@@ -1418,13 +1425,15 @@ function connect() {
       const token = epoch;
       prepare();
       await settled;
-      const watched = await still(drawnAt);
-      if (token !== epoch) return "";
       // The actions that come back are meant for the window in this picture.
       // Questions still work without it; acting needs an answer (see act).
-      // The picture counts for the window that was there before and after it.
+      // The picture counts for the window that was there before the screen was
+      // watched coming to rest, and is still there after it is taken.
       const inFront = () => frontWindow().catch(() => "unknown");
       let front = await inFront();
+      if (token !== epoch) return "";
+      const watched = await still(drawnAt);
+      if (token !== epoch) return "";
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
@@ -1752,7 +1761,7 @@ else
           );
         callback(
           permission === "display-capture" &&
-            ((from(bar) && requests.size > 0) ||
+            ((from(bar) && capturing().length > 0) ||
               (from(panel) && Date.now() < panelScreenUntil)),
         );
       },
@@ -1761,7 +1770,7 @@ else
       async (req, callback) => {
         // The bar may capture only while a screenshot or recording is wanted,
         // and only for that one. The panel only during a permission check.
-        const wanted = [...requests.keys()];
+        const wanted = capturing();
         const until = panelScreenUntil;
         const allowed = () =>
           (!bar.isDestroyed() &&
