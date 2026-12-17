@@ -1007,6 +1007,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   };
   // Never act with one of our own windows in front.
   await release(token);
+  // Told as each thing has really been done, for the record of the session.
+  const made = (step, amount) => {
+    if (!localOnly && token === epoch) live?.did(step, amount);
+  };
   // Waiting between steps, the person can take over like at any other time.
   const rest = async (ms) => {
     const step = driver.hypr ? 140 : 40;
@@ -1096,7 +1100,8 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
-      live?.begun(localOnly ? null : s);
+      live?.begun();
+      made(s);
       continue;
     }
     if (a === "copy_region") {
@@ -1116,11 +1121,12 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         },
       );
       await check();
-      live?.begun(localOnly ? null : s);
+      live?.begun();
       await during(
         clipboard.write([new ClipboardItem({ "image/png": image })]),
       );
       result = localOnly ? "Screenshot copied" : "Screenshot copied";
+      made(s);
       continue;
     }
     if (a === "record") {
@@ -1148,6 +1154,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       );
       await fs.promises.writeFile(file, Buffer.from(data));
       result = "Saved " + file;
+      made(s);
       // The person may well have used the computer meanwhile: look again.
       if (!localOnly && s !== steps.at(-1))
         return [result, lookAgain].join(". ");
@@ -1155,15 +1162,16 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "open") {
       if (localOnly) {
-        live?.begun(localOnly ? null : s);
+        live?.begun();
         await openProgram(s.text);
         continue;
       }
       await check();
       const before = await frontWindowNow();
       await check();
-      live?.begun(localOnly ? null : s);
+      live?.begun();
       await during(openProgram(s.text));
+      made(s);
       // Give it a moment to come to the front. How long it takes to be ready is
       // anyone's guess, so nothing is sent to it before it has been seen.
       for (let i = 0; i < 8; i++) {
@@ -1214,7 +1222,10 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         // Hovering needs what is underneath to feel the pointer.
         if (a === "move" && i === frames && visibility.park(last))
           await delay(35);
-        if (a === "move" && i === frames) live?.begun(localOnly ? null : s);
+        if (a === "move" && i === frames) {
+          live?.begun();
+          made(s);
+        }
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
@@ -1252,16 +1263,18 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (a.includes("click")) {
-      live?.begun(localOnly ? null : s);
+      live?.begun();
       await driver.click(
         last,
         a === "right_click" ? "right" : "left",
         a === "double_click" ? 2 : 1,
       );
+      made(s);
     }
     if (a === "scroll") {
-      live?.begun(localOnly ? null : s);
+      live?.begun();
       await driver.scroll(s.dy);
+      made(s);
     }
     if (a === "press") {
       // Otherwise our global stop shortcut intercepts Escape before it
@@ -1271,8 +1284,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
-        live?.begun(localOnly ? null : s);
+        live?.begun();
         await driver.press(s.text);
+        made(s);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
       }
@@ -1283,15 +1297,17 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         if (row) {
           if (await moved()) return switched(stoppedEarly);
           await check();
-          live?.begun(localOnly ? null : s);
+          live?.begun();
           await driver.press("shift+enter");
+          made(s, 1);
           await delay(12);
         }
         for (const chunk of line.match(/.{1,60}/gsu) || []) {
           if (await moved()) return switched(stoppedEarly);
           await check();
-          live?.begun(localOnly ? null : s);
+          live?.begun();
           await driver.type(chunk);
+          made(s, [...chunk].length);
           await delay(12);
         }
       }

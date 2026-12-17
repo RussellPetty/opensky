@@ -799,19 +799,31 @@ test("stopping does not wipe what was being done, and keep going has what really
   const memory = [];
   const steps = [
     { action: "click", x: 10, y: 10 },
+    { action: "press", text: "7" },
     { action: "type", text: "hunter2 is the password" },
     { action: "press", text: "enter" },
   ];
-  const first = setup([act(steps), () => new Promise(() => {})], {
-    memory,
-    // Only the first two were carried out before it was stopped.
-    act: async (planned) => {
-      first.client.begun(planned[0]);
-      first.client.begun(planned[1]);
-      first.client.begun(planned[1]);
-      return "";
+  const first = setup(
+    [
+      async () => {
+        const reply = await act(steps).json();
+        reply.choices[0].message.content = "I’ll type hunter2 now.";
+        return Response.json(reply);
+      },
+      () => new Promise(() => {}),
+    ],
+    {
+      memory,
+      // Stopped ten characters into the typing: Enter was never pressed.
+      act: async (planned) => {
+        first.client.did(planned[0]);
+        first.client.did(planned[1]);
+        first.client.did(planned[2], 6);
+        first.client.did(planned[2], 4);
+        return "";
+      },
     },
-  });
+  );
   first.client.ask("sign in to the portal");
   await new Promise((resolve) => setTimeout(resolve, 10));
   first.client.close(); // Stop, or Esc
@@ -820,9 +832,12 @@ test("stopping does not wipe what was being done, and keep going has what really
   await next.client.ask("keep going");
   const sent = next.calls[0].body.messages;
   assert.equal(sent[0].content, "sign in to the portal");
-  assert.match(sent[1].content, /stopped before it was finished/);
-  assert.match(sent[1].content, /Done so far: click, typed 23 characters$/m);
-  // What was typed is never kept.
+  assert.equal(
+    sent[1].content,
+    "(This was stopped before it was finished.)\n" +
+      "(Done so far: click, pressed a key, typed the first 10 of 23 characters)",
+  );
+  // Neither what was typed nor what was said about it is kept.
   assert.ok(!JSON.stringify(memory).includes("hunter2"));
   assert.match(sent[2].content[0].text, /^keep going/);
   // Saying it again does not lose what the first one did.
@@ -831,38 +846,76 @@ test("stopping does not wipe what was being done, and keep going has what really
   assert.equal(memory.length, 3);
 });
 
-test("a request that was added to is remembered once, whole", async () => {
+test("a spoken request that was added to is remembered once, whole", async () => {
   const memory = [];
-  const { client } = setup(
-    [() => new Promise(() => {}), answer("Sent to Pat.")],
+  let hear;
+  let chats = 0;
+  const client = new SuperAgent(
+    "vsd.key",
     {
+      origin: "https://viato.test",
       memory,
+      arm() {},
+      cancel() {},
+      status() {},
+      done() {},
+      error: assert.fail,
+      frame: async () => frame,
+      act: assert.fail,
     },
+    async (url) =>
+      url.endsWith("/transcribe")
+        ? Response.json({ text: hear })
+        : chats++
+          ? answer("ok")
+          : new Promise(() => {}),
   );
-  client.ask("Send it to Alex.");
+  const audio = "data:audio/wav;base64,YXVkaW8=";
+  // Stopped earlier, by hand: this is what "keep going" is about.
+  memory.push({
+    asked: "Fill out the form",
+    said: "",
+    did: "",
+    stopped: true,
+    idle: true,
+  });
+  hear = "Send it to Alex.";
+  client.ask(null, audio);
   await new Promise((resolve) => setTimeout(resolve, 10));
-  client.interrupt();
-  await client.ask("Send it to Alex, no, to Pat instead.", null, true);
+  client.interrupt(); // more is being said
+  hear = "Send it to Alex, no, to Pat instead.";
+  await client.ask(null, audio, true);
   assert.deepEqual(
     memory.map((entry) => entry.asked),
-    ["Send it to Alex, no, to Pat instead."],
+    ["Fill out the form", "Send it to Alex, no, to Pat instead."],
   );
+  // Added to before the first words were read: nothing else is taken away.
+  hear = "";
+  client.ask(null, audio);
+  client.interrupt();
+  hear = "Keep going, please.";
+  await client.ask(null, audio, true);
+  assert.equal(memory[0].asked, "Fill out the form");
+  assert.equal(memory.length, 3);
 });
 
 test("a long session stays within what one request may carry", async () => {
   const memory = [];
   const { client, calls } = setup(
-    Array.from({ length: 31 }, (_, i) => answer("Answer " + i)),
+    Array.from({ length: 40 }, (_, i) => answer("Answer " + i)),
     { memory },
   );
-  for (let i = 0; i < 31; i++) await client.ask("Question " + i);
+  for (let i = 0; i < 40; i++)
+    await client.ask(i ? "Question " + i : "Draft only. Do not send.");
   const sent = calls.at(-1).body.messages;
   // A summary of what is older, three exchanges as they were, and this one.
   assert.equal(sent.length, 9);
-  assert.match(sent[0].content, /Earlier in this session/);
-  assert.match(sent[0].content, /I asked: Question 0\n/);
-  assert.match(sent[0].content, /What came of it: Answer 26/);
-  assert.equal(sent[2].content, "Question 27");
+  assert.ok(sent[0].content.length < 6000);
+  assert.match(sent[0].content, /^Earlier in this session/);
+  // The first request is still there, and so is the latest of the older ones.
+  assert.match(sent[0].content, /I asked: Draft only\. Do not send\.\n/);
+  assert.match(sent[0].content, /Finished\. Answer 35/);
+  assert.equal(sent[2].content, "Question 36");
 });
 
 test("a question mark in an address or in quotes is not a question", async () => {

@@ -109,16 +109,41 @@ const shorter = (text) =>
     ? text
     : text.slice(0, 1990) + "\n[…]\n" + text.slice(-1990);
 
-// One step, in a few words, for the record of what was done.
-const brief = (s) =>
-  s.action === "type"
-    ? // Never the text itself: it may be a password, and this is kept.
-      `typed ${[...s.text].length} characters`
-    : ["press", "open"].includes(s.action)
-      ? `${s.action === "press" ? "pressed" : "opened"} ${s.text}`
-      : s.action.replaceAll("_", " ");
+// What was really done, in a few words, for the record of the session. Never
+// what was typed, nor a key that types a character: either may be a password,
+// and this is kept and sent again.
+function doneSoFar(done) {
+  return [...done]
+    .map(([s, amount]) => {
+      if (s.action === "type") {
+        const all = [...s.text].length;
+        return amount >= all
+          ? `typed ${all} characters`
+          : `typed the first ${amount} of ${all} characters`;
+      }
+      if (s.action === "press")
+        return /^(?:shift\+)?.$/u.test(s.text.trim())
+          ? "pressed a key"
+          : "pressed " + s.text;
+      if (s.action === "open") return "opened " + s.text;
+      if (s.action === "record") return `recorded the screen (${s.seconds} s)`;
+      return s.action.replaceAll("_", " ");
+    })
+    .join(", ");
+}
 const clipped = (text, most) =>
   text.length <= most ? text : "…" + text.slice(-most);
+// An exchange as the agent is told about it afterwards.
+const outcomeOf = ({ said, did, stopped }) =>
+  [
+    stopped && "(This was stopped before it was finished.)",
+    did
+      ? `(${stopped ? "Done so far" : "Done"}: ${clipped(did, 1200)})`
+      : stopped && "(Nothing had been done yet.)",
+    said,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
 class SuperAgent {
   // Speech is transcribed by Viato at this rate.
@@ -189,45 +214,52 @@ class SuperAgent {
   // small: twenty steps of a request are sent along with it.
   recall() {
     const turns = (entries) =>
-      entries.flatMap(({ asked, outcome }) => [
-        { role: "user", content: asked },
-        { role: "assistant", content: outcome },
+      entries.flatMap((entry) => [
+        { role: "user", content: entry.asked },
+        { role: "assistant", content: outcomeOf(entry) },
       ]);
     if (this.log.length <= 4) return turns(this.log);
+    // Everything older, each with the same share of the room there is, so no
+    // request and no record of what was done drops out before another does.
     const older = this.log.slice(0, -3);
+    const each = Math.max(110, Math.floor(5200 / older.length));
+    const part = Math.floor(each / 2);
     return [
       {
         role: "user",
-        content: clipped(
+        content:
           "Earlier in this session, oldest first:\n" +
-            older
-              .map(
-                ({ asked, outcome }) =>
-                  `- I asked: ${asked.slice(0, 700)}\n  What came of it: ${clipped(outcome, 400)}`,
-              )
-              .join("\n"),
-          5500,
-        ),
+          older
+            .slice(-Math.floor(5200 / each))
+            .map(
+              ({ asked, said, did, stopped }) =>
+                `- I asked: ${asked.slice(0, part)}\n  ${stopped ? "Stopped partway" : "Finished"}. ` +
+                (did ? `Done: ${clipped(did, Math.floor(part / 2))}. ` : "") +
+                clipped(said, Math.floor(part / 2)),
+            )
+            .join("\n"),
       },
       { role: "assistant", content: "Noted." },
       ...turns(this.log.slice(-3)),
     ];
   }
   get history() {
-    return this.log.flatMap(({ asked, outcome }) => [
-      { role: "user", content: asked },
-      { role: "assistant", content: outcome },
+    return this.log.flatMap((entry) => [
+      { role: "user", content: entry.asked },
+      { role: "assistant", content: outcomeOf(entry) },
     ]);
   }
-  record(asked, outcome, stopped = false, idle = false) {
-    this.log.push({ asked, outcome: shorter(outcome), stopped, idle });
+  record(entry) {
+    entry.said = shorter(entry.said || "");
+    this.log.push(entry);
     if (this.log.length > 40) this.log.splice(0, this.log.length - 40);
+    return entry;
   }
   async ask(text, audio, resumed = false) {
     this.note();
-    // More was said before anything had been done: this is that request, whole,
-    // and the shorter one is no longer one of its own.
-    if (resumed && this.log.at(-1)?.idle) this.log.pop();
+    // What this one may be the whole of: a spoken request that was added to.
+    const before = resumed ? this.superseded : null;
+    this.superseded = null;
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
@@ -235,9 +267,8 @@ class SuperAgent {
     const job = (this.task = {
       under: false,
       text,
-      did: [],
-      told: [],
-      steps: new Set(),
+      done: new Map(),
+      spoken: !!audio,
     });
     let stopped = false;
     try {
@@ -249,6 +280,9 @@ class SuperAgent {
         this.status("Listening…");
         text = await this.transcribe(audio, turn.signal);
         job.text = text;
+        // Read, and so the whole of it: the shorter one is not one of its own.
+        if (text && before && this.log.includes(before))
+          this.log.splice(this.log.indexOf(before), 1);
         if (turn.signal.aborted) return;
         if (!text) return this.done("Listening…");
         if (resumed) this.shortcuts.reset();
@@ -344,16 +378,7 @@ class SuperAgent {
           const full = together([...open.slice(read), said]);
           const whole = together([...told, said]);
           job.noted = true;
-          this.record(
-            text,
-            [
-              job.did.length &&
-                "(Did: " + clipped(job.did.join(", "), 1200) + ")",
-              whole,
-            ]
-              .filter(Boolean)
-              .join("\n"),
-          );
+          this.record({ asked: text, said: whole, did: doneSoFar(job.done) });
           this.done(full);
           return;
         }
@@ -385,7 +410,6 @@ class SuperAgent {
         if (said) {
           open.push(said);
           told.push(said);
-          job.told.push(said);
         }
         const result = await this.act(
           steps,
@@ -454,38 +478,38 @@ class SuperAgent {
   // far: what comes next may be "no, the other one" or "keep going".
   note(task = this.task) {
     if (task === this.task) this.task = null;
-    if (!task?.text || task.noted) return;
+    if (!task?.text || task.noted) return null;
     task.noted = true;
-    this.record(
-      task.text,
-      [
-        "(This was stopped before it was finished.)",
-        task.did.length
-          ? "Done so far: " + clipped(task.did.join(", "), 1200)
-          : "Nothing had been done yet.",
-        ...task.told.slice(-2),
-      ].join("\n"),
-      true,
-      !task.did.length,
-    );
+    const did = doneSoFar(task.done);
+    // Not what the agent said along the way: nobody acted on it, and it may
+    // name what it was about to type.
+    return this.record({
+      asked: task.text,
+      said: "",
+      did,
+      stopped: true,
+      idle: !did,
+      spoken: task.spoken,
+    });
   }
   interrupt() {
-    this.note();
+    const entry = this.note();
+    // Spoken, and nothing done yet: what is said next may be the rest of it.
+    this.superseded = entry?.idle && entry.spoken ? entry : null;
     this.turn?.abort();
     this.speech.drop();
     this.cancel();
   }
   // Something is really being done now: what is said next is a new request.
-  // `step` is what is being done, as it happens: the record is of what really
-  // ran, whatever was planned.
-  begun(step) {
-    const task = this.task;
-    if (task) task.under = true;
-    if (task && step && !task.steps.has(step)) {
-      task.steps.add(step);
-      task.did.push(brief(step));
-    }
+  begun() {
+    if (this.task) this.task.under = true;
     this.speech.settle();
+  }
+  // Told by whoever carries the steps out, as each has really been done.
+  // `amount` is how much of it, for typing that can be cut short.
+  did(step, amount = 1) {
+    const done = this.task?.done;
+    if (done) done.set(step, (done.get(step) ?? 0) + amount);
   }
   // Ends the work, not the memory of it.
   close() {
