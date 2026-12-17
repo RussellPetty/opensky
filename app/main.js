@@ -1117,8 +1117,11 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
   for (const s of steps) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
-    if (!localOnly && a !== "wait" && calmAt > Date.now())
+    if (!localOnly && a !== "wait" && calmAt > Date.now()) {
       await during(still(calmAt));
+      // Taking over in its last moment counts too.
+      await check();
+    }
     const pointerInput = a.includes("click") || a === "scroll";
     if (
       (pointerInput ||
@@ -1144,7 +1147,9 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       // The bar had the keyboard when this was asked for: out of the picture now.
       if (visibility.park()) await delay(55);
       if (token !== epoch) throw Error("Cancelled");
-      const data = await during(media("crop", s));
+      // The window it is of, looked at as late as can be.
+      if (await moved()) return switched(stoppedEarly);
+      const data = (await during(media("crop", s))).replace(/#old$/, "");
       await check();
       if (await moved()) return switched(stoppedEarly);
       const prefix = "data:image/png;base64,";
@@ -1447,11 +1452,15 @@ function connect() {
         // another try, the screen gets a moment first.
         if (!watched || attempt) await delay(150);
         if (token !== epoch) return "";
-        const picture = await media("frame");
+        const taken = await media("frame");
+        const picture = taken.replace(/#old$/, "");
         const after = await inFront();
         if (token !== epoch) return "";
-        seenWindow = after === front ? after : "changed";
-        if (after === front || attempt === 2) return picture;
+        // Only a picture known to be newer than the look at the window stands
+        // for that window. Otherwise it is taken again.
+        const sure = after === front && taken === picture;
+        seenWindow = sure ? after : "changed";
+        if (sure || attempt === 2) return picture;
         front = after;
         await delay(150);
       }

@@ -325,8 +325,14 @@ async function still(most) {
     // Counted by place, so that a small part of the screen changing a little
     // is seen as well as all of it changing a lot.
     let moved = 0;
-    for (let i = 1; i < next.length; i += 4)
-      if (Math.abs(next[i] - last[i]) > 6) moved++;
+    for (let i = 0; i < next.length; i += 4)
+      if (
+        Math.abs(next[i] - last[i]) +
+          Math.abs(next[i + 1] - last[i + 1]) +
+          Math.abs(next[i + 2] - last[i + 2]) >
+        12
+      )
+        moved++;
     if (moved >= 12) {
       changed = now;
       last = next;
@@ -339,24 +345,33 @@ async function still(most) {
 }
 // A picture is asked for after a look at which window is in front, and has to
 // be newer than that look. So it waits for a frame taken since it was asked
-// for. A screen that sends none for a moment is one that has not changed.
+// for. A screen that sends none at all for a moment has not changed, and the
+// frame there is counts. Says whether the frame is known to be that new: one
+// that is not gets taken again before anything is done because of it.
 function fresh() {
   const asked = performance.now();
   return new Promise((resolve) => {
-    let idle = setTimeout(resolve, 90);
-    const most = setTimeout(resolve, 400);
-    const next = (now, frame) => {
-      if ((frame.captureTime ?? now) >= asked) {
-        clearTimeout(idle);
-        clearTimeout(most);
-        return resolve();
-      }
-      // Still one from before: the screen is changing, so wait for the next.
+    let handle,
+      stale = false;
+    const end = (sure) => {
       clearTimeout(idle);
-      idle = setTimeout(resolve, 90);
-      video.requestVideoFrameCallback(next);
+      clearTimeout(most);
+      video.cancelVideoFrameCallback(handle);
+      resolve(sure);
     };
-    video.requestVideoFrameCallback(next);
+    let idle = setTimeout(() => end(!stale), 90);
+    const most = setTimeout(() => end(false), 400);
+    const next = (now, frame) => {
+      // Without a time of its own, a frame is taken to be a little older than
+      // its arrival.
+      if ((frame.captureTime ?? now - 60) >= asked) return end(true);
+      // One from before: the screen is changing, so wait for the next.
+      stale = true;
+      clearTimeout(idle);
+      idle = setTimeout(() => end(false), 90);
+      handle = video.requestVideoFrameCallback(next);
+    };
+    handle = video.requestVideoFrameCallback(next);
   });
 }
 async function media(kind, arg, id) {
@@ -381,7 +396,7 @@ async function media(kind, arg, id) {
     });
     return blob.arrayBuffer();
   }
-  await fresh();
+  const sure = await fresh();
   if (mine !== shown || !display) throw Error("Cancelled");
   const { videoWidth: w, videoHeight: h } = video;
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
@@ -402,7 +417,11 @@ async function media(kind, arg, id) {
     c.width,
     c.height,
   );
-  return kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  // Marked when it may be from before it was asked for.
+  return (
+    (kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78)) +
+    (sure ? "" : "#old")
+  );
 }
 viato.on("ui", async (name, data) => {
   switch (name) {
