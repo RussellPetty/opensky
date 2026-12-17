@@ -78,7 +78,7 @@ function mock(options = {}) {
       return json(200, { ok: true });
     }
     if (url.pathname === "/api/desktop/transcribe")
-      return json(200, { text: options.heard || "scroll down" });
+      return json(200, { text: state.heard || options.heard || "scroll down" });
     if (url.pathname === "/api/desktop/chat/completions") {
       if (state.status !== 200)
         return json(state.status, { error: "mock", code: state.code });

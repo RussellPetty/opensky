@@ -79,6 +79,8 @@ if (process.platform === "linux") {
     throw Error("Window did not appear: " + file);
   };
   const run = (win, code) => win.webContents.executeJavaScript(code);
+  const chatCount = () =>
+    server.state.requests.filter((r) => r.path.includes("/chat/")).length;
   const until = async (win, code) => {
     for (let i = 0; i < 240; i++) {
       if (await run(win, code)) return;
@@ -252,6 +254,72 @@ if (process.platform === "linux") {
     );
     assert.equal(JSON.parse(steps[1].body).task, first.task);
     console.log("Super Agent request completed");
+
+    // Voice, as the microphone delivers it: 20 ms blocks at their real pace. A
+    // second of speech, then quiet, has to come back as a request and an answer.
+    {
+      const { systemPreferences } = require("electron");
+      const status =
+        systemPreferences.getMediaAccessStatus?.bind(systemPreferences);
+      if (status)
+        systemPreferences.getMediaAccessStatus = (kind) =>
+          kind === "microphone" ? "granted" : status(kind);
+      const speak = (level, blocks) =>
+        run(
+          bar,
+          `(async () => {
+            for (let n = 0; n < ${blocks}; n++) {
+              const block = new Int16Array(320).fill(${level});
+              // Speech is never one even tone.
+              if (${level} && n % 7 === 6) block.fill(300);
+              viato.send("audio", block.buffer);
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          })()`,
+        );
+      const heard = () =>
+        server.state.requests.filter((r) => r.path.endsWith("/transcribe"))
+          .length;
+      const asked = chatCount();
+      server.state.heard = "What is on the screen?";
+      server.state.script.push("A desktop.");
+      // Started from the bar, with the bar in front, as a click on the
+      // microphone leaves it.
+      bar.show();
+      bar.focus();
+      await wait(300);
+      await run(bar, 'viato.invoke("voice").then(() => 0)');
+      await wait(400);
+      await speak(0, 25);
+      await speak(8000, 50);
+      await speak(0, 60);
+      for (let i = 0; i < 100 && chatCount() === asked; i++) await wait(100);
+      const said = await run(bar, '$("answer").textContent');
+      console.log(
+        "Voice: transcriptions",
+        heard(),
+        "| requests to the agent",
+        chatCount() - asked,
+        "| bar says:",
+        JSON.stringify(said),
+      );
+      assert.equal(
+        chatCount() - asked,
+        1,
+        "a spoken request reaches the agent",
+      );
+      await until(bar, '$("answer").textContent==="A desktop."');
+      // And again, without starting over: listening goes on.
+      server.state.heard = "And now?";
+      server.state.script.push("Still a desktop.");
+      await speak(0, 60);
+      await speak(8000, 40);
+      await speak(0, 60);
+      await until(bar, '$("answer").textContent==="Still a desktop."');
+      await run(bar, 'viato.send("stop")');
+      await wait(300);
+      console.log("Spoken requests were heard and answered");
+    }
 
     // "Go faster" is handled here and switches later requests to Fast mode.
     await run(bar, 'input.value="go faster"; $("command").requestSubmit()');
