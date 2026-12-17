@@ -242,6 +242,8 @@ function withoutAccount(current) {
 const memory = [];
 function signOutLocally() {
   account++;
+  // Nothing still under way is written down after this.
+  if (live?.task) live.task.noted = true;
   memory.length = 0;
   profileSeen = ++profileTurn;
   endPanelChecks();
@@ -1094,7 +1096,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
-      live?.begun();
+      live?.begun(localOnly ? null : s);
       continue;
     }
     if (a === "copy_region") {
@@ -1114,7 +1116,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         },
       );
       await check();
-      live?.begun();
+      live?.begun(localOnly ? null : s);
       await during(
         clipboard.write([new ClipboardItem({ "image/png": image })]),
       );
@@ -1153,14 +1155,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
     }
     if (a === "open") {
       if (localOnly) {
-        live?.begun();
+        live?.begun(localOnly ? null : s);
         await openProgram(s.text);
         continue;
       }
       await check();
       const before = await frontWindowNow();
       await check();
-      live?.begun();
+      live?.begun(localOnly ? null : s);
       await during(openProgram(s.text));
       // Give it a moment to come to the front. How long it takes to be ready is
       // anyone's guess, so nothing is sent to it before it has been seen.
@@ -1212,7 +1214,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         // Hovering needs what is underneath to feel the pointer.
         if (a === "move" && i === frames && visibility.park(last))
           await delay(35);
-        if (a === "move" && i === frames) live?.begun();
+        if (a === "move" && i === frames) live?.begun(localOnly ? null : s);
         if (frames > 1) await delay(12);
       }
       if (a.includes("click")) await delay(15);
@@ -1250,7 +1252,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       }
     }
     if (a.includes("click")) {
-      live?.begun();
+      live?.begun(localOnly ? null : s);
       await driver.click(
         last,
         a === "right_click" ? "right" : "left",
@@ -1258,7 +1260,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
       );
     }
     if (a === "scroll") {
-      live?.begun();
+      live?.begun(localOnly ? null : s);
       await driver.scroll(s.dy);
     }
     if (a === "press") {
@@ -1269,7 +1271,7 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         globalShortcut.isRegistered("Escape");
       if (sendEscape) globalShortcut.unregister("Escape");
       try {
-        live?.begun();
+        live?.begun(localOnly ? null : s);
         await driver.press(s.text);
       } finally {
         if (sendEscape && token === epoch && (busy || voice)) watchEscape();
@@ -1281,14 +1283,14 @@ async function act(steps, localOnly = false, said = "", spoken = null) {
         if (row) {
           if (await moved()) return switched(stoppedEarly);
           await check();
-          live?.begun();
+          live?.begun(localOnly ? null : s);
           await driver.press("shift+enter");
           await delay(12);
         }
         for (const chunk of line.match(/.{1,60}/gsu) || []) {
           if (await moved()) return switched(stoppedEarly);
           await check();
-          live?.begun();
+          live?.begun(localOnly ? null : s);
           await driver.type(chunk);
           await delay(12);
         }

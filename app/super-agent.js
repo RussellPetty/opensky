@@ -112,7 +112,8 @@ const shorter = (text) =>
 // One step, in a few words, for the record of what was done.
 const brief = (s) =>
   s.action === "type"
-    ? `typed “${s.text.length > 80 ? s.text.slice(0, 80) + "…" : s.text}”`
+    ? // Never the text itself: it may be a password, and this is kept.
+      `typed ${[...s.text].length} characters`
     : ["press", "open"].includes(s.action)
       ? `${s.action === "press" ? "pressed" : "opened"} ${s.text}`
       : s.action.replaceAll("_", " ");
@@ -202,10 +203,10 @@ class SuperAgent {
             older
               .map(
                 ({ asked, outcome }) =>
-                  `- I asked: ${asked.slice(0, 300)}\n  What came of it: ${clipped(outcome, 400)}`,
+                  `- I asked: ${asked.slice(0, 700)}\n  What came of it: ${clipped(outcome, 400)}`,
               )
               .join("\n"),
-          5000,
+          5500,
         ),
       },
       { role: "assistant", content: "Noted." },
@@ -218,20 +219,26 @@ class SuperAgent {
       { role: "assistant", content: outcome },
     ]);
   }
-  record(asked, outcome, stopped = false) {
-    // Said again with more added to it: the longer one is the request.
-    const last = this.log.at(-1);
-    if (last?.stopped && asked.startsWith(last.asked)) this.log.pop();
-    this.log.push({ asked, outcome: shorter(outcome), stopped });
+  record(asked, outcome, stopped = false, idle = false) {
+    this.log.push({ asked, outcome: shorter(outcome), stopped, idle });
     if (this.log.length > 40) this.log.splice(0, this.log.length - 40);
   }
   async ask(text, audio, resumed = false) {
     this.note();
+    // More was said before anything had been done: this is that request, whole,
+    // and the shorter one is no longer one of its own.
+    if (resumed && this.log.at(-1)?.idle) this.log.pop();
     this.turn?.abort();
     const turn = new AbortController();
     this.turn = turn;
     // Marked once something was really done: from then on a task is under way.
-    const job = (this.task = { under: false, text, did: [], told: [] });
+    const job = (this.task = {
+      under: false,
+      text,
+      did: [],
+      told: [],
+      steps: new Set(),
+    });
     let stopped = false;
     try {
       if (audio) {
@@ -385,11 +392,6 @@ class SuperAgent {
           false,
           acts ? open.join("\n") : "",
         );
-        if (
-          !/^(?:Not done|Stopped)/.test(String(result)) &&
-          result !== onePiece
-        )
-          job.did.push(...steps.filter((s) => s.action !== "wait").map(brief));
         // Refused before anything was shown or done, so nothing counts as read.
         const refused = result === onePiece;
         // Only an approval puts the words in front of the person on the way.
@@ -464,6 +466,7 @@ class SuperAgent {
         ...task.told.slice(-2),
       ].join("\n"),
       true,
+      !task.did.length,
     );
   }
   interrupt() {
@@ -473,8 +476,15 @@ class SuperAgent {
     this.cancel();
   }
   // Something is really being done now: what is said next is a new request.
-  begun() {
-    if (this.task) this.task.under = true;
+  // `step` is what is being done, as it happens: the record is of what really
+  // ran, whatever was planned.
+  begun(step) {
+    const task = this.task;
+    if (task) task.under = true;
+    if (task && step && !task.steps.has(step)) {
+      task.steps.add(step);
+      task.did.push(brief(step));
+    }
     this.speech.settle();
   }
   // Ends the work, not the memory of it.

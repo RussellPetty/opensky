@@ -700,7 +700,7 @@ test("what the agent said along the way is part of the answer", async () => {
   await client.ask("find a slot");
   const full = "The earliest slot is Tuesday.\nShall I book it?";
   assert.deepEqual(events.at(-1), ["done", full]);
-  assert.equal(client.history.at(-1).content, "(Did: scroll, scroll)\n" + full);
+  assert.equal(client.history.at(-1).content, full);
 });
 
 test("what was read in an approval is still remembered", async () => {
@@ -715,7 +715,7 @@ test("what was read in an approval is still remembered", async () => {
   assert.deepEqual(events.at(-1), ["done", "Unpaid: #123\nShall I book it?"]);
   assert.equal(
     client.history.at(-1).content,
-    "(Did: scroll)\nJo is free on Tuesday.\nUnpaid: #12\nUnpaid: #123\nShall I book it?",
+    "Jo is free on Tuesday.\nUnpaid: #12\nUnpaid: #123\nShall I book it?",
   );
 });
 
@@ -795,27 +795,58 @@ test("a finished task is not noted as called off, and a correction sees the one 
   assert.match(sent.at(-2).content, /stopped before it was finished/);
 });
 
-test("stopping does not wipe what was being done, and keep going has it all", async () => {
+test("stopping does not wipe what was being done, and keep going has what really ran", async () => {
   const memory = [];
-  const make = (replies) => setup(replies, { memory, act: async () => "" });
-  const first = make([
-    act([
-      { action: "click", x: 10, y: 10 },
-      { action: "type", text: "Quarterly report" },
-    ]),
-    () => new Promise(() => {}),
-  ]);
-  first.client.ask("write up the quarterly report in Notes");
+  const steps = [
+    { action: "click", x: 10, y: 10 },
+    { action: "type", text: "hunter2 is the password" },
+    { action: "press", text: "enter" },
+  ];
+  const first = setup([act(steps), () => new Promise(() => {})], {
+    memory,
+    // Only the first two were carried out before it was stopped.
+    act: async (planned) => {
+      first.client.begun(planned[0]);
+      first.client.begun(planned[1]);
+      first.client.begun(planned[1]);
+      return "";
+    },
+  });
+  first.client.ask("sign in to the portal");
   await new Promise((resolve) => setTimeout(resolve, 10));
   first.client.close(); // Stop, or Esc
   // A new client, as after Stop: the same memory.
-  const next = make([answer("Carrying on.")]);
+  const next = setup([answer("Carrying on.")], { memory });
   await next.client.ask("keep going");
   const sent = next.calls[0].body.messages;
-  assert.equal(sent[0].content, "write up the quarterly report in Notes");
+  assert.equal(sent[0].content, "sign in to the portal");
   assert.match(sent[1].content, /stopped before it was finished/);
-  assert.match(sent[1].content, /Done so far: click, typed “Quarterly report”/);
+  assert.match(sent[1].content, /Done so far: click, typed 23 characters$/m);
+  // What was typed is never kept.
+  assert.ok(!JSON.stringify(memory).includes("hunter2"));
   assert.match(sent[2].content[0].text, /^keep going/);
+  // Saying it again does not lose what the first one did.
+  next.client.close();
+  await setup([answer("ok")], { memory }).client.ask("keep going");
+  assert.equal(memory.length, 3);
+});
+
+test("a request that was added to is remembered once, whole", async () => {
+  const memory = [];
+  const { client } = setup(
+    [() => new Promise(() => {}), answer("Sent to Pat.")],
+    {
+      memory,
+    },
+  );
+  client.ask("Send it to Alex.");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  client.interrupt();
+  await client.ask("Send it to Alex, no, to Pat instead.", null, true);
+  assert.deepEqual(
+    memory.map((entry) => entry.asked),
+    ["Send it to Alex, no, to Pat instead."],
+  );
 });
 
 test("a long session stays within what one request may carry", async () => {
@@ -1240,7 +1271,7 @@ test("a yes covers what ran; the rest of the same request is asked about again",
   // Already read in the question, so not said again with the answer.
   assert.equal(
     client.history.at(-1).content,
-    "(Did: typed “hi”, pressed enter, pressed enter)\nI will send this to Alex.\nSent.",
+    "I will send this to Alex.\nSent.",
   );
 });
 
