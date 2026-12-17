@@ -177,8 +177,14 @@ class SuperAgent {
       () => {
         // Speaking over work under way: until the words are in, it is not
         // known what was said, only that something was.
-        if (this.task?.text) this.unheard = true;
+        // The same when it follows work that was stopped and can be taken up
+        // again: this may be what changes it.
+        const over = !!this.task;
+        if (this.task?.text || this.log.at(-1)?.stopped) this.unheard = true;
         this.interrupt(true);
+        // Speaking over work stopped the watch for typing with it. Typing still
+        // means the person has taken over.
+        if (over) this.arm();
         this.status("Listening…");
       },
       (audio, resumed) => this.ask(null, audio, resumed),
@@ -186,10 +192,12 @@ class SuperAgent {
       this.rate,
     );
     this.speech.watch = () => this.arm();
-    this.speech.tooLong = () =>
+    this.speech.tooLong = () => {
+      this.unsaid();
       this.paused?.(
         "That was longer than 30 seconds. Make it shorter, or type it.",
       );
+    };
   }
   headers(extra) {
     return { [keyHeader]: this.key, ...extra };

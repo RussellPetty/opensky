@@ -1058,6 +1058,45 @@ test("speaking over work and stopping before the pause still leaves a mark", asy
   assert.equal(client.log.length, 2);
 });
 
+test("a correction spoken after pausing, and stopped, leaves a mark too", async () => {
+  let armed = 0;
+  const { client, log, loud, quiet, tick } = talk(
+    [
+      act([{ action: "press", text: "primary+n" }]),
+      () => new Promise(() => {}),
+    ],
+    { act: async () => (client.begun(), ""), arm: () => armed++ },
+  );
+  loud(20);
+  quiet(20);
+  await tick();
+  log.heard[0].say("Send the tax documents to Alex.");
+  await tick();
+  client.interrupt(); // a click on the bar: paused
+  quiet(60);
+  const before = armed;
+  loud(100); // the correction
+  // Nothing is under way, so typing meanwhile is the person's own business.
+  assert.equal(armed, before);
+  client.interrupt(); // Esc
+  assert.deepEqual(
+    client.log.map((entry) => !!entry.missed),
+    [false, true],
+  );
+});
+
+test("typing is watched for when speech cuts into work", async () => {
+  let armed = 0;
+  const { client, loud, tick } = talk([() => new Promise(() => {})], {
+    arm: () => armed++,
+  });
+  client.ask("prepare an email");
+  await tick();
+  const before = armed;
+  loud(6); // "Press Enter", over the work
+  assert.equal(armed, before + 1);
+});
+
 test("what arrives after Stop is still written down, counted as it was typed", async () => {
   const memory = [];
   const step = { action: "type", text: "a\tb\r\nc" };

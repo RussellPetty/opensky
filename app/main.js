@@ -295,10 +295,12 @@ handle("signIn", PANEL, async () => {
     // however the previous one ended.
     live?.close();
     live = null;
-    // A sign-in starts with nothing remembered from whoever was here before.
+    write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
+    // Signed in: nothing is remembered from whoever was here before, and what
+    // they were writing in the bar is not left for the next person. Not sooner:
+    // a sign-in that fails leaves the one who is here as they were.
     memory.length = 0;
     ui("clear");
-    write({ ...storeKey(withoutAccount(config), key, safeStorage), profile });
     account++;
   } catch (e) {
     // A key that was issued but not kept must not stay valid.
