@@ -643,6 +643,78 @@ test("what a microphone turns up after someone stops is still quiet", async () =
   assert.equal(log.heard.length, 2);
 });
 
+// The detector on its own, fed block levels.
+function ear(warm = 0) {
+  const { Speech } = require("../app/speech");
+  const log = { starts: 0, sent: [], refused: 0 };
+  const speech = new Speech(
+    () => log.starts++,
+    (audio) =>
+      log.sent.push(
+        (Buffer.from(audio.split(",")[1], "base64").length - 44) / 640,
+      ),
+    () => {},
+    16000,
+  );
+  speech.warm = warm;
+  speech.tooLong = () => log.refused++;
+  const hear = (levels, times = 1) => {
+    for (let n = 0; n < times; n++)
+      for (const level of [levels].flat()) {
+        const data = Buffer.alloc(640);
+        for (let i = 0; i < data.length; i += 2)
+          data.writeInt16LE(i % 4 ? level : -level, i);
+        speech.push(data);
+      }
+  };
+  return { speech, log, hear };
+}
+// A room whose sounds come and go, well above what used to count as speech.
+const room = [520, 650, 820, 950, 1010, 1020, 1015, 1000, 860, 690];
+
+test("a request is heard to its end in a room that is never quiet", () => {
+  const { log, hear } = ear(25);
+  hear(room, 50); // ten seconds of it before a word is said
+  assert.deepEqual([log.starts, log.sent.length], [0, 0]);
+  hear(3000, 50); // "open my downloads"
+  hear(room, 175); // and 35 seconds of the room again
+  // Sent once, when the voice stopped, and never called off or called too long.
+  assert.equal(log.sent.length, 1);
+  assert.ok(log.sent[0] < 50 + 40 + 20);
+  assert.deepEqual([log.starts, log.refused], [1, 0]);
+  hear(3000, 40); // the next request is heard as well
+  hear(room, 5);
+  assert.equal(log.sent.length, 2);
+});
+
+test("one loud noise does not make it deaf, and a soft correction is heard", () => {
+  const { speech, log, hear } = ear();
+  hear(60, 100);
+  hear(8000); // a door, a key
+  hear(60, 100);
+  hear(1200, 50); // someone speaking softly two seconds later
+  hear(60, 20);
+  assert.equal(log.sent.length, 1);
+  // A loud "Press Enter", a breath, a much quieter "No, stop".
+  hear(5000, 40);
+  hear(60, 20);
+  assert.equal(log.sent.length, 2);
+  hear(1400, 25);
+  hear(60, 20);
+  // Heard, and added to what it corrects.
+  assert.equal(log.sent.length, 3);
+  assert.ok(log.sent[2] > log.sent[1] + 25);
+  // In the middle of a sentence that was called off, softer words are still
+  // part of it: nothing is taken up before a second of quiet.
+  hear(5000, 30);
+  speech.drop();
+  hear(1400, 20);
+  hear(60, 38);
+  hear(5000, 20);
+  hear(60, 20);
+  assert.equal(log.sent.length, 3);
+});
+
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);

@@ -188,6 +188,8 @@ class SuperAgent {
       this.prepare,
       this.rate,
     );
+    // Half a second of the room before the first word is listened for.
+    this.speech.warm = callbacks.warm ?? 0;
     this.speech.watch = () => this.arm();
     this.speech.tooLong = () => {
       this.unsaid();

@@ -20,9 +20,27 @@ function level(data) {
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
   return Math.sqrt(power / (data.length / 2));
 }
-// A fan, a hum or a microphone that turns itself up is not speech. Only what
-// stands out from the quietest moment of the last seconds counts.
-const isLoud = (data, floor = 0) => level(data) > Math.max(380, floor * 1.6);
+// What counts as sound to act on, in three parts.
+//
+// A fan or a hum is steady: only what stands out from the quietest moment of
+// the last seconds counts (`floor`).
+//
+// A room has sounds that come and go, and a microphone turns itself up when
+// nobody is speaking. So what is heard while nobody speaks is kept as the
+// background, and speech has to stand out from the loudest of it (`around`).
+// The pause that ends what someone said is the first of that background, so it
+// is known at once what the room sounds like now.
+//
+// And next to the voice itself, what remains when it stops is quiet, whatever
+// its level: that ends what was said (see `push`).
+const isLoud = (data, floor = 0, around = 0) =>
+  level(data) > Math.max(380, floor * 1.6, around * 1.3);
+// The loudest the background gets, but for the odd click.
+function loudest(levels) {
+  if (levels.length < 10) return 0;
+  const sorted = [...levels].sort((a, b) => b - a);
+  return sorted[Math.floor(sorted.length / 10)];
+}
 // Blocks are 20 ms. This much quiet ends what was said.
 const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
@@ -42,6 +60,11 @@ class Speech {
     this.submit = submit;
     // How loud the last five seconds were, block by block.
     this.levels = [];
+    // How loud it has been lately while nobody was speaking: a second and a half.
+    this.room = [];
+    this.maybe = [];
+    // Blocks to listen to the room before anything is taken for speech.
+    this.warm = 0;
     // Blocks since anything was last said.
     this.silence = Infinity;
     this.reset();
@@ -60,6 +83,8 @@ class Speech {
     this.active = false;
     this.resumed = false;
     this.full = false;
+    // The loudest moments of what is being said.
+    this.top = [];
   }
   // Called off. In the middle of a sentence the rest of it is not a new request,
   // so it is ignored until there has been a second of quiet.
@@ -84,13 +109,30 @@ class Speech {
     this.levels.push(level(data));
     if (this.levels.length > 250) this.levels.shift();
     const floor = this.levels.length < 50 ? 0 : Math.min(...this.levels);
-    // And against the voice itself. A microphone turns itself up when nobody is
-    // speaking, and a room has its sounds: next to someone who has just spoken,
-    // those are quiet, whatever their level. The memory of the voice fades over
-    // some twenty seconds.
     const now = this.levels.at(-1);
-    this.voice = Math.max(now, (this.voice || 0) * 0.9993);
-    const loud = isLoud(data, floor) && now > this.voice * 0.35;
+    // Stands out from the room. While someone is speaking the room is not
+    // listened to, so it is still what it was before they began.
+    let loud = isLoud(data, floor, loudest(this.room));
+    if (this.active) {
+      // Next to the voice, what is left when it stops is quiet. The voice is
+      // taken from its loudest moments, not from one click.
+      this.top.push(now);
+      this.top.sort((a, b) => b - a).splice(5);
+      if (this.top.length === 5 && now < this.top[4] * 0.35) loud = false;
+    } else {
+      // What may be the first sound of a word is not the room yet. If it comes
+      // to nothing, it was.
+      if (loud && this.warm <= 0) this.maybe.push(now);
+      else {
+        this.room.push(...this.maybe.splice(0), now);
+        this.room.splice(0, this.room.length - 75);
+      }
+    }
+    // The room first: in a noisy one, the noise is not the first request.
+    if (this.warm > 0) {
+      this.warm--;
+      return;
+    }
     this.silence = loud && this.active ? 0 : this.silence + 1;
     // What is left of a sentence that was called off or was too long.
     if (this.full) {
@@ -112,6 +154,7 @@ class Speech {
       if (this.parts.length > (this.said ? LATELY : LEAD)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
+        this.maybe = [];
         const prefix = this.parts;
         const said = this.said;
         // The request itself goes on: only what it led to so far is called off.
@@ -138,6 +181,9 @@ class Speech {
       if (this.quiet >= PAUSE || full) {
         const { parts, resumed } = this;
         this.reset();
+        // The pause that ended it is what the room sounds like now.
+        this.room = this.levels.slice(-PAUSE);
+        this.maybe = [];
         this.said = parts;
         this.submit(wave(Buffer.concat(parts), this.rate), resumed);
       }

@@ -1424,6 +1424,7 @@ function connect() {
     },
     arm,
     heard,
+    warm: 25,
     confirms: () => !!config.confirm,
   }));
 }
