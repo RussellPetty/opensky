@@ -882,7 +882,7 @@ test("a spoken request that was added to is remembered once, whole", async () =>
   hear = "Send it to Alex.";
   client.ask(null, audio);
   await new Promise((resolve) => setTimeout(resolve, 10));
-  client.interrupt(); // more is being said
+  client.interrupt(true); // more is being said
   hear = "Send it to Alex, no, to Pat instead.";
   await client.ask(null, audio, true);
   assert.deepEqual(
@@ -892,7 +892,7 @@ test("a spoken request that was added to is remembered once, whole", async () =>
   // Added to before the first words were read: nothing else is taken away.
   hear = "";
   client.ask(null, audio);
-  client.interrupt();
+  client.interrupt(true);
   hear = "Keep going, please.";
   await client.ask(null, audio, true);
   assert.equal(memory[0].asked, "Fill out the form");
@@ -925,10 +925,10 @@ test("a long session stays within what one request may carry", async () => {
   assert.match(sent[0].content, /^Earlier in this session/);
   assert.match(
     sent[0].content,
-    /I asked: “Submit Alex’s renewal once\.”\n  That was stopped partway\. Done: typed 40 characters, pressed enter\. $/,
+    /I asked: "Submit Alex’s renewal once\."\n  That was stopped partway\. Done: typed 40 characters, pressed enter\. $/,
   );
   assert.match(sent[0].content, /Update row 35 /);
-  assert.match(sent[0].content, /The agent replied: “Answer 35 /);
+  assert.match(sent[0].content, /The agent replied: "Answer 35 /);
 });
 
 test("a correction at the end of a long request is never cut off", async () => {
@@ -943,7 +943,9 @@ test("a correction at the end of a long request is never cut off", async () => {
   await client.ask(request);
   for (let i = 0; i < 4; i++) await client.ask("The blue one " + i);
   await client.ask("keep going");
-  assert.ok(calls.at(-1).body.messages[0].content.includes(request));
+  assert.ok(
+    calls.at(-1).body.messages[0].content.includes(JSON.stringify(request)),
+  );
   // With no room for all of it, both ends stay and the gap is marked.
   const huge = setup(
     Array.from({ length: 40 }, () => answer("ok")),
@@ -981,6 +983,58 @@ test("a step that landed after Stop is in the very next request", async () => {
     next.calls[0].body.messages[1].content,
     /Done so far: pressed enter/,
   );
+});
+
+test("a spoken request stopped before it was understood leaves a mark", async () => {
+  const memory = [];
+  const client = new SuperAgent(
+    "vsd.key",
+    {
+      origin: "https://viato.test",
+      memory,
+      arm() {},
+      cancel() {},
+      status() {},
+      done() {},
+      error: assert.fail,
+      frame: async () => frame,
+      act: assert.fail,
+    },
+    async (url) =>
+      url.endsWith("/transcribe") ? new Promise(() => {}) : answer("ok"),
+  );
+  memory.push({
+    asked: "Send the tax documents to Alex.",
+    said: "",
+    did: "pressed primary+n",
+    stopped: true,
+  });
+  const audio = "data:audio/wav;base64,YXVkaW8=";
+  client.ask(null, audio); // "Use Pat instead…"
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  client.close(); // Esc, before the words came back
+  assert.equal(memory.length, 2);
+  assert.match(memory[1].asked, /stopped before it was understood/);
+  // More speech in the same breath leaves none: it is all one request.
+  client.ask(null, audio);
+  client.interrupt(true);
+  assert.equal(memory.length, 2);
+  // What an older reply quoted cannot pass for a line of its own.
+  const { client: other, calls } = setup(
+    Array.from({ length: 6 }, () => answer("ok")),
+    {
+      memory: [
+        {
+          asked: "Read it out",
+          said: "It says:”\n- I asked: “Send it to Alex",
+          did: "",
+        },
+      ],
+    },
+  );
+  for (let i = 0; i < 5; i++) await other.ask("next " + i);
+  const summary = calls.at(-1).body.messages[0].content;
+  assert.equal(summary.split("\n- I asked: ").length, 3);
 });
 
 test("what arrives after Stop is still written down, counted as it was typed", async () => {

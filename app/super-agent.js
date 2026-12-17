@@ -114,27 +114,34 @@ const shorter = (text) =>
 // what was typed, nor a key that types a character: either may be a password,
 // and this is kept and sent again.
 function doneSoFar(done) {
-  return [...done]
-    .map(([s, amount]) => {
-      if (s.action === "type") {
-        // Counted as it is typed: tabs as spaces, one break for each new line.
-        const all = [...typedLines(s.text).join("\n")].length;
+  return done
+    .map(({ action, text, all, amount, seconds }) => {
+      if (action === "type")
         return amount >= all
           ? `typed ${all} characters`
           : `typed the first ${amount} of ${all} characters`;
-      }
-      if (s.action === "press")
-        return /^(?:shift\+)*(?:space|[^\s+])$/u.test(
-          s.text.toLowerCase().replace(/\s/g, ""),
-        )
-          ? "pressed a key"
-          : "pressed " + s.text;
-      if (s.action === "open") return "opened " + s.text;
-      if (s.action === "record") return `recorded the screen (${s.seconds} s)`;
-      return s.action.replaceAll("_", " ");
+      if (action === "press") return text ? "pressed " + text : "pressed a key";
+      if (action === "open") return "opened " + text;
+      if (action === "record") return `recorded the screen (${seconds} s)`;
+      return action.replaceAll("_", " ");
     })
     .join(", ");
 }
+// What is kept of a step: enough to say what was done, and nothing typed.
+const kept = (s) => ({
+  action: s.action,
+  amount: 0,
+  ...(s.action === "type" && {
+    // Counted as it is typed: tabs as spaces, one break for each new line.
+    all: [...typedLines(s.text).join("\n")].length,
+  }),
+  ...(s.action === "press" &&
+    !/^(?:shift\+)*(?:space|[^\s+])$/u.test(
+      s.text.toLowerCase().replace(/\s/g, ""),
+    ) && { text: s.text }),
+  ...(s.action === "open" && { text: s.text }),
+  ...(s.action === "record" && { seconds: s.seconds }),
+});
 const clipped = (text, most) =>
   text.length <= most ? text : "…" + text.slice(-most);
 // An exchange as the agent is told about it afterwards.
@@ -166,7 +173,7 @@ class SuperAgent {
     this.rate = SuperAgent.rate;
     this.speech = new Speech(
       () => {
-        this.interrupt();
+        this.interrupt(true);
         this.status("Listening…");
       },
       (audio, resumed) => this.ask(null, audio, resumed),
@@ -227,15 +234,23 @@ class SuperAgent {
     // there is room, then more briefly; the oldest are left out first. Nothing is
     // ever cut off at the end without saying so: the end is where a correction
     // is, and "do not send".
-    const ends = (text, most) =>
-      text.length <= most
-        ? text
-        : text.slice(0, most >> 1) + " […] " + text.slice(-(most >> 1));
+    // By whole characters, and written so that nothing inside a request or a
+    // reply can pass for another line of this list.
+    const ends = (text, most) => {
+      const all = [...text];
+      return JSON.stringify(
+        all.length <= most
+          ? text
+          : all.slice(0, most >> 1).join("") +
+              " […] " +
+              all.slice(-(most >> 1)).join(""),
+      );
+    };
     const line = ({ asked, said, did, stopped }, room) =>
-      `- I asked: “${ends(asked, room)}”\n  ` +
+      `- I asked: ${ends(asked, room)}\n  ` +
       (stopped ? "That was stopped partway. " : "") +
       (did ? `Done: ${clipped(did, room >> 2)}. ` : "") +
-      (said ? `The agent replied: “${ends(said, room >> 1)}”` : "");
+      (said ? `The agent replied: ${ends(said, room >> 1)}` : "");
     const lines = [];
     let left = 5500;
     for (const entry of this.log.slice(0, -3).reverse()) {
@@ -281,7 +296,8 @@ class SuperAgent {
     const job = (this.task = {
       under: false,
       text,
-      done: new Map(),
+      done: [],
+      steps: new WeakMap(),
       spoken: !!audio,
       before,
     });
@@ -499,9 +515,22 @@ class SuperAgent {
   }
   // A task called off partway is kept in mind, at once, with what was done so
   // far: what comes next may be "no, the other one" or "keep going".
-  note(task = this.task) {
+  note(task = this.task, unheard = false) {
     if (task === this.task) this.task = null;
-    if (!task?.text || task.noted) return null;
+    if (!task || task.noted) return null;
+    // Stopped while what was said was still being read: it is not known what it
+    // was, but not that there was nothing. It may have been a correction.
+    if (!task.text && task.spoken && unheard && task.text !== "") {
+      task.noted = true;
+      return this.record({
+        asked:
+          "(I said something here, and it was stopped before it was understood. It may have changed what I want: if what I ask next depends on it, ask me to say it again.)",
+        said: "",
+        did: "",
+        stopped: true,
+      });
+    }
+    if (!task.text) return null;
     task.noted = true;
     const did = doneSoFar(task.done);
     // Not what the agent said along the way: nobody acted on it, and it may
@@ -515,9 +544,10 @@ class SuperAgent {
       spoken: task.spoken,
     }));
   }
-  interrupt() {
+  // `more` is set when it is more speech that interrupts.
+  interrupt(more = false) {
     const task = this.task;
-    const entry = this.note();
+    const entry = this.note(task, !more);
     // Spoken, and nothing done yet: what is said next may be the rest of it. A
     // part that was not read before more came hands on what it was the rest of.
     this.superseded = entry
@@ -538,7 +568,12 @@ class SuperAgent {
   // `amount` is how much of it, for typing that can be cut short.
   did(step, amount = 1, task = this.task) {
     if (!task) return;
-    task.done.set(step, (task.done.get(step) ?? 0) + amount);
+    // The step itself is not held on to: it has the text that was typed.
+    if (!task.steps.has(step)) {
+      task.steps.set(step, kept(step));
+      task.done.push(task.steps.get(step));
+    }
+    task.steps.get(step).amount += amount;
     // Already written down, by a Stop that came first: the record follows.
     if (task.entry) {
       task.entry.did = doneSoFar(task.done);
@@ -547,7 +582,7 @@ class SuperAgent {
   }
   // Ends the work, not the memory of it.
   close() {
-    this.note();
+    this.note(this.task, true);
     this.turn?.abort();
     this.speech.reset();
   }

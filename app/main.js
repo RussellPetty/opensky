@@ -1572,11 +1572,13 @@ listen("command", BAR, async (_, input) => {
   watchEscape();
   clearTimeout(idleTimer);
   const token = epoch;
+  const who = account;
   busy = true;
   ui("busy", true);
   try {
     await release(epoch);
-    if (token !== epoch) return;
+    // Someone else signed in meanwhile: this was not theirs to ask.
+    if (token !== epoch || who !== account) return;
 
     if (step) {
       if (!["label", "open", "record", "copy_region"].includes(step.action))
