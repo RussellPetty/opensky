@@ -20,32 +20,43 @@ function level(data) {
   for (let i = 0; i < data.length; i += 2) power += data.readInt16LE(i) ** 2;
   return Math.sqrt(power / (data.length / 2));
 }
-// What counts as sound to act on, in three parts.
+// What counts as sound to act on.
 //
 // A fan or a hum is steady: only what stands out from the quietest moment of
 // the last seconds counts (`floor`).
 //
-// A room has sounds that come and go, and a microphone turns itself up when
-// nobody is speaking. So what is heard while nobody speaks is kept as the
-// background, and speech has to stand out from the loudest of it (`around`).
-// The pause that ends what someone said is the first of that background, so it
-// is known at once what the room sounds like now.
+// A room has sounds of its own, and a microphone turns itself up when nobody is
+// speaking. What is heard while nobody speaks is kept as the background, and
+// speech has to stand out from the loudest of it (`around`). Only sound that
+// stays much the same is taken for background: a voice rises and falls within
+// half a second, and is never learned as the room, heard or not.
 //
-// And next to the voice itself, what remains when it stops is quiet, whatever
-// its level: that ends what was said (see `push`).
+// Next to the voice itself, what remains when it stops is quiet, whatever its
+// level, and so is sound that has stopped rising and falling: both end what
+// was said (see `push`). The quiet end of that pause is the room, at once.
 const isLoud = (data, floor = 0, around = 0) =>
   level(data) > Math.max(380, floor * 1.6, around * 1.3);
-// The loudest the background gets, but for the odd click.
+// The loudest the background gets, but for the odd moment.
 function loudest(levels) {
-  if (levels.length < 10) return 0;
+  if (levels.length < 5) return 0;
   const sorted = [...levels].sort((a, b) => b - a);
   return sorted[Math.floor(sorted.length / 10)];
+}
+// Rising and falling the way a voice does: the loud moments of the last half
+// second are several times its quiet ones.
+function voiced(levels) {
+  const sorted = levels.slice(-25).sort((a, b) => a - b);
+  if (sorted.length < 5) return false;
+  const high = sorted[Math.floor(sorted.length * 0.9)];
+  const low = sorted[Math.floor(sorted.length * 0.1)];
+  return high > 380 && high > 3 * Math.max(low, 20);
 }
 // Blocks are 20 ms. This much quiet ends what was said.
 const PAUSE = 15;
 // The last moments before speech is noticed, so its first sound is not lost.
 const LEAD = 40;
-const LATELY = 50;
+// After a request that is still kept: what follows it, softly or not.
+const LATELY = 250;
 // The longest request: 30 seconds, and the quiet around it.
 const LONGEST = 1500 + LEAD + PAUSE;
 // Speaking always cancels what is under way, at once. But until the request has
@@ -62,7 +73,6 @@ class Speech {
     this.levels = [];
     // How loud it has been lately while nobody was speaking: a second and a half.
     this.room = [];
-    this.maybe = [];
     // Blocks to listen to the room before anything is taken for speech.
     this.warm = 0;
     // Blocks since anything was last said.
@@ -112,22 +122,24 @@ class Speech {
     const now = this.levels.at(-1);
     // Stands out from the room. While someone is speaking the room is not
     // listened to, so it is still what it was before they began.
-    let loud = isLoud(data, floor, loudest(this.room));
+    let loud = isLoud(data, floor, loudest(this.room.map(([level]) => level)));
+    const like = voiced(this.levels);
+    this.count = (this.count || 0) + 1;
     if (this.active) {
       // Next to the voice, what is left when it stops is quiet. The voice is
       // taken from its loudest moments, not from one click.
       this.top.push(now);
       this.top.sort((a, b) => b - a).splice(5);
       if (this.top.length === 5 && now < this.top[4] * 0.35) loud = false;
-    } else {
-      // What may be the first sound of a word is not the room yet. If it comes
-      // to nothing, it was.
-      if (loud && this.warm <= 0) this.maybe.push(now);
-      else {
-        this.room.push(...this.maybe.splice(0), now);
-        this.room.splice(0, this.room.length - 75);
-      }
+      // And so is sound that has stopped rising and falling: that is a room.
+      if (!like) loud = false;
+    } else if ((this.warm > 0 || !loud) && (!like || now <= 380)) {
+      // Never what stands out from it: that may be the first sound of a word.
+      this.room.push([now, this.count]);
     }
+    // What the room was three seconds ago, it may not be now.
+    while (this.room.length && this.room[0][1] < this.count - 150)
+      this.room.shift();
     // The room first: in a noisy one, the noise is not the first request.
     if (this.warm > 0) {
       this.warm--;
@@ -154,7 +166,8 @@ class Speech {
       if (this.parts.length > (this.said ? LATELY : LEAD)) this.parts.shift();
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
-        this.maybe = [];
+        // The sound that was noticed is part of the voice it is measured by.
+        const first = this.levels.slice(-4);
         const prefix = this.parts;
         const said = this.said;
         // The request itself goes on: only what it led to so far is called off.
@@ -167,6 +180,7 @@ class Speech {
         this.parts = said ? [...said, ...prefix] : prefix;
         this.resumed = !!said;
         this.active = true;
+        this.top = first.sort((a, b) => b - a);
         // Typing calls off what is kept, just as it does while it is read.
         if (said) this.watch?.();
       }
@@ -181,9 +195,13 @@ class Speech {
       if (this.quiet >= PAUSE || full) {
         const { parts, resumed } = this;
         this.reset();
-        // The pause that ended it is what the room sounds like now.
-        this.room = this.levels.slice(-PAUSE);
-        this.maybe = [];
+        // The quiet end of the pause that ended it is what the room sounds like
+        // now. The rest of it may be a word trailing off.
+        this.room = this.levels
+          .slice(-PAUSE)
+          .sort((a, b) => a - b)
+          .slice(0, 7)
+          .map((level) => [level, this.count]);
         this.said = parts;
         this.submit(wave(Buffer.concat(parts), this.rate), resumed);
       }

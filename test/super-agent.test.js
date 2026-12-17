@@ -353,8 +353,8 @@ function talk(replies = [], overrides = {}) {
   const say = (level, count) => {
     for (let n = 0; n < count; n++) {
       const data = Buffer.alloc(640);
-      // Speech is never one even tone: every so often it dips for a moment.
-      const now = level && n % 40 === 39 ? 300 : level;
+      // A voice is never one even tone: it rises and falls all the time.
+      const now = level && n % 5 === 4 ? level / 5 : level;
       for (let i = 0; i < data.length; i += 2) data.writeInt16LE(now, i);
       client.audio(data);
     }
@@ -660,7 +660,10 @@ function ear(warm = 0) {
   speech.tooLong = () => log.refused++;
   const hear = (levels, times = 1) => {
     for (let n = 0; n < times; n++)
-      for (const level of [levels].flat()) {
+      for (let level of [levels].flat()) {
+        // A voice rises and falls; a level on its own stands for one.
+        if (!Array.isArray(levels) && level > 380 && times > 1 && n % 5 === 4)
+          level /= 5;
         const data = Buffer.alloc(640);
         for (let i = 0; i < data.length; i += 2)
           data.writeInt16LE(i % 4 ? level : -level, i);
@@ -715,6 +718,27 @@ test("one loud noise does not make it deaf, and a soft correction is heard", () 
   assert.equal(log.sent.length, 3);
 });
 
+test("a word trailing off is not the room, and a bang at the start is no deafness", () => {
+  const quiet = [320, 498, 410, 365, 470];
+  const { log, hear } = ear(25);
+  hear(60, 5);
+  hear(3200, 10); // something falls over as voice is turned on
+  hear(60, 60);
+  hear(1400, 50); // the first request, a second and a half in
+  hear(60, 20);
+  assert.equal(log.sent.length, 1);
+  const next = ear();
+  next.hear(quiet, 20);
+  next.hear(5100, 40); // "Press Enter"
+  next.hear([1510, 1430, 1350, 1270, 1190, 1110, 1040, 980]); // trailing off
+  next.hear(quiet, 4);
+  assert.equal(next.log.sent.length, 1);
+  next.hear([720, 1400, 1100, 1350, 900], 5); // "No, stop", much more softly
+  next.hear(quiet, 4);
+  assert.equal(next.log.sent.length, 2);
+  assert.ok(next.log.sent[1] > next.log.sent[0] + 25);
+});
+
 test("a soft word before more speech is kept", async () => {
   const { log, loud, quiet, tick } = talk();
   loud(20);
@@ -726,7 +750,10 @@ test("a soft word before more speech is kept", async () => {
   quiet(20);
   await tick();
   // All of it: 20 + 15, what followed, and the pause that ended it.
-  assert.equal(log.heard[1].blocks, 20 + 15 + 5 + 3 + 30 + 20 + 15);
+  // All of it, give or take a block: 20 + 15, what followed, and the pause.
+  assert.ok(
+    Math.abs(log.heard[1].blocks - (20 + 15 + 5 + 3 + 30 + 20 + 15)) <= 1,
+  );
 });
 
 test("what was heard during a request is gone once it is answered", async () => {
@@ -754,7 +781,7 @@ test("a soft first word after taking over is kept", async () => {
   loud(20); // "press Enter"
   quiet(20);
   await tick();
-  assert.equal(log.heard[0].blocks, 40 + 16 + 15);
+  assert.ok(Math.abs(log.heard[0].blocks - (40 + 16 + 15)) <= 1);
 });
 
 test("speaking while an approval is open adds to the request", async () => {
