@@ -322,10 +322,12 @@ async function still(most) {
       next = look();
     // Against the picture as it was when it last changed, so that something
     // fading or sliding in a little at a time adds up.
+    // Counted by place, so that a small part of the screen changing a little
+    // is seen as well as all of it changing a lot.
     let moved = 0;
     for (let i = 1; i < next.length; i += 4)
-      moved += Math.abs(next[i] - last[i]);
-    if (moved > 64 * 36 * 1.5) {
+      if (Math.abs(next[i] - last[i]) > 6) moved++;
+    if (moved >= 12) {
       changed = now;
       last = next;
     }
@@ -334,6 +336,28 @@ async function still(most) {
     if (changed ? now - changed >= 80 : now - began >= 120)
       return changed ? "settled" : "unchanged";
   }
+}
+// A picture is asked for after a look at which window is in front, and has to
+// be newer than that look. So it waits for a frame taken since it was asked
+// for. A screen that sends none for a moment is one that has not changed.
+function fresh() {
+  const asked = performance.now();
+  return new Promise((resolve) => {
+    let idle = setTimeout(resolve, 90);
+    const most = setTimeout(resolve, 400);
+    const next = (now, frame) => {
+      if ((frame.captureTime ?? now) >= asked) {
+        clearTimeout(idle);
+        clearTimeout(most);
+        return resolve();
+      }
+      // Still one from before: the screen is changing, so wait for the next.
+      clearTimeout(idle);
+      idle = setTimeout(resolve, 90);
+      video.requestVideoFrameCallback(next);
+    };
+    video.requestVideoFrameCallback(next);
+  });
 }
 async function media(kind, arg, id) {
   if (kind === "still") return "data:image/still," + (await still(arg));
@@ -357,6 +381,8 @@ async function media(kind, arg, id) {
     });
     return blob.arrayBuffer();
   }
+  await fresh();
+  if (mine !== shown || !display) throw Error("Cancelled");
   const { videoWidth: w, videoHeight: h } = video;
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
   const r = kind === "crop" ? arg : { x: 0, y: 0, w: 1000, h: 1000 };

@@ -1443,8 +1443,9 @@ function connect() {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
         // Watched until it came to rest: the newest picture is that one.
-        // A moment either way, so the picture is newer than that look.
-        await delay(!watched || attempt ? 150 : 60);
+        // The picture itself is taken from a frame newer than that look. On
+        // another try, the screen gets a moment first.
+        if (!watched || attempt) await delay(150);
         if (token !== epoch) return "";
         const picture = await media("frame");
         const after = await inFront();
