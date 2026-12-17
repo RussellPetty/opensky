@@ -34,6 +34,8 @@ Opening things in your browser is separate: `open browser` opens your browser's 
 
 Screenshots are scaled to at most 1440 pixels on the long side and sent as JPEG. Only the newest screenshot is included with each step.
 
+**Voice check.** Settings → About → Copy voice check puts a short text on your clipboard: how loud each tenth of a second of the last minute was while voice was on, as numbers, and what the app made of it (sound noticed, sent, read). It holds no sound and no words, is kept only in memory, and goes nowhere unless you paste it somewhere yourself.
+
 ## Sign-in
 
 You sign in on viato.ai in your browser; the app never sees your password.

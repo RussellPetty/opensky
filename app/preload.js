@@ -36,6 +36,7 @@ const channels = {
       "pointerMode",
       "permissions",
       "testScreen",
+      "voiceCheck",
     ],
   },
   // The overlay only draws what it is told to.

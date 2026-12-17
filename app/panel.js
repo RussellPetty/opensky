@@ -442,6 +442,16 @@ $("checkUpdates").onclick = async () => {
     $("updateStatus").textContent = reason(e);
   }
 };
+$("voiceCheck").onclick = async () => {
+  try {
+    const seconds = await viato.invoke("voiceCheck");
+    $("voiceCheckStatus").textContent = seconds
+      ? `Copied the last ${Math.round(seconds)} seconds. Paste it into a message to Viato.`
+      : "Copied, but voice hasn’t been on yet. Turn it on in the bar, say something, then copy again.";
+  } catch (e) {
+    $("voiceCheckStatus").textContent = reason(e);
+  }
+};
 // Nothing typed in Settings is lost by closing the window.
 async function close() {
   if (leaving) return;

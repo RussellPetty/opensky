@@ -42,6 +42,7 @@ const {
   draftInPieces,
   onePiece,
 } = require("./commands");
+const { level } = require("./speech");
 const { SuperAgent } = require("./super-agent");
 const { Pairing, me, revoke, storeKey, readKey } = require("./account");
 const { page } = require("./origin");
@@ -455,6 +456,7 @@ async function letGo(token) {
 }
 // The person took over. Voice stays on, so they can simply say the next thing.
 function pause(message) {
+  if (voice) voiceCheck.events.push([voiceCheck.blocks, "paused: " + message]);
   if (live) live.interrupt();
   else cancel();
   finish(message);
@@ -1424,7 +1426,7 @@ function connect() {
     },
     arm,
     heard,
-    warm: 25,
+    trace: (what) => voiceCheck.events.push([voiceCheck.blocks, what]),
     confirms: () => !!config.confirm,
   }));
 }
@@ -1533,10 +1535,42 @@ listen("hide", BAR, () => {
   stop();
   bar.hide();
 });
+// For finding out why voice does not work on someone's computer: how loud the
+// last minute was, and what the app made of it. Loudness only. No sound and no
+// words are kept, and it goes nowhere unless the person copies it themselves.
+const voiceCheck = { blocks: 0, levels: [], events: [] };
+function voiceCheckText() {
+  const { blocks, levels, events } = voiceCheck;
+  const first = blocks - levels.length;
+  // The loudest of every five blocks: one number for each tenth of a second.
+  const tenths = [];
+  for (let i = 0; i < levels.length; i += 5)
+    tenths.push(Math.round(Math.max(...levels.slice(i, i + 5))));
+  const at = (block) => ((block - first) / 50).toFixed(1) + "s";
+  return [
+    `${name} ${app.getVersion()} voice check, ${process.platform} ${process.getSystemVersion()}`,
+    `Loudness for each tenth of a second, the last ${(levels.length / 50).toFixed(0)} seconds (0 to 32768; speech counts from 380):`,
+    tenths.join(" ") || "(nothing heard: voice was not on)",
+    "What the app made of it:",
+    events
+      .filter(([block]) => block >= first)
+      .map(([block, what]) => `${at(block)} ${what}`)
+      .join("\n") || "(nothing)",
+  ].join("\n");
+}
+handle("voiceCheck", PANEL, async () => {
+  await clipboard.writeText(voiceCheckText());
+  return voiceCheck.levels.length / 50;
+});
 listen("audio", BAR, (_, bytes) => {
   // One 20 ms block of 16-bit mono audio. Anything else is dropped.
-  if (voice && bytes instanceof ArrayBuffer && bytes.byteLength <= 4096)
+  if (voice && bytes instanceof ArrayBuffer && bytes.byteLength <= 4096) {
+    voiceCheck.blocks++;
+    voiceCheck.levels.push(level(Buffer.from(bytes)));
+    voiceCheck.levels.splice(0, voiceCheck.levels.length - 3000);
+    voiceCheck.events.splice(0, voiceCheck.events.length - 200);
     live?.audio(bytes);
+  }
 });
 handle("voice", BAR, async (_, automatic = false) => {
   if (!ready()) throw Error("Finish setting up Viato Desktop first.");

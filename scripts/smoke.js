@@ -318,6 +318,16 @@ if (process.platform === "linux") {
       await until(bar, '$("answer").textContent==="Still a desktop."');
       await run(bar, 'viato.send("stop")');
       await wait(300);
+      // The voice check: how loud it was and what was made of it, and nothing
+      // of what was said.
+      assert.ok((await run(panel, 'viato.invoke("voiceCheck")')) > 3);
+      const check = await require("electron").clipboard.readText();
+      assert.match(check, /voice check/);
+      assert.match(
+        check,
+        /\d+s sound noticed\n[\d.]+s sent\n[\d.]+s read: words/,
+      );
+      assert.ok(!check.includes("screen") && !check.includes("And now"));
       console.log("Spoken requests were heard and answered");
     }
 

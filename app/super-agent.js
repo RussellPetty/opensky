@@ -182,16 +182,16 @@ class SuperAgent {
         if (this.task?.text || this.log.length) this.unheard = true;
         this.interrupt(true);
         // Said, so the person can see their voice is getting through.
+        this.trace?.("sound noticed");
         this.status("Hearing you…");
       },
       (audio, resumed) => this.ask(null, audio, resumed),
       this.prepare,
       this.rate,
     );
-    // Half a second of the room before the first word is listened for.
-    this.speech.warm = callbacks.warm ?? 0;
     this.speech.watch = () => this.arm();
     this.speech.tooLong = () => {
+      this.trace?.("over 30 seconds, refused");
       this.unsaid();
       this.paused?.(
         "That was longer than 30 seconds. Make it shorter, or type it.",
@@ -321,7 +321,16 @@ class SuperAgent {
         const heard = (await this.heard?.()) ?? true;
         if (turn.signal.aborted) return;
         this.status("Understanding…");
-        text = await this.transcribe(audio, turn.signal);
+        this.trace?.(resumed ? "sent, with more added" : "sent");
+        try {
+          text = await this.transcribe(audio, turn.signal);
+        } catch (e) {
+          this.trace?.(
+            turn.signal.aborted ? "called off before it was read" : "not read",
+          );
+          throw e;
+        }
+        this.trace?.(text ? "read: words" : "read: no words");
         job.text = text;
         // Read, and so the whole of it: the shorter one is not one of its own.
         if (turn.signal.aborted) return;
