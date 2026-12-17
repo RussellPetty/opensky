@@ -1432,13 +1432,19 @@ function connect() {
       const inFront = () => frontWindow().catch(() => "unknown");
       let front = await inFront();
       if (token !== epoch) return "";
-      const watched = await still(drawnAt);
+      let watched = await still(drawnAt);
       if (token !== epoch) return "";
+      // Something else may have come to the front meanwhile, and gone again.
+      const since = await inFront();
+      if (token !== epoch) return "";
+      if (since !== front) watched = false;
+      front = since;
       for (let attempt = 0; ; attempt++) {
         if (token !== epoch) return "";
         // The newest picture of a running capture can be from just before.
         // Watched until it came to rest: the newest picture is that one.
-        if (!watched || attempt) await delay(150);
+        // A moment either way, so the picture is newer than that look.
+        await delay(!watched || attempt ? 150 : 60);
         if (token !== epoch) return "";
         const picture = await media("frame");
         const after = await inFront();

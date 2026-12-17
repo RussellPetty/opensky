@@ -320,11 +320,15 @@ async function still(most) {
     if (mine !== shown || !display) return "closed";
     const now = performance.now(),
       next = look();
+    // Against the picture as it was when it last changed, so that something
+    // fading or sliding in a little at a time adds up.
     let moved = 0;
     for (let i = 1; i < next.length; i += 4)
       moved += Math.abs(next[i] - last[i]);
-    last = next;
-    if (moved > 64 * 36 * 1.5) changed = now;
+    if (moved > 64 * 36 * 1.5) {
+      changed = now;
+      last = next;
+    }
     if (now - began >= most) return "most";
     // Something happened and has come to rest, or nothing is going to.
     if (changed ? now - changed >= 80 : now - began >= 120)
