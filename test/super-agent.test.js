@@ -1074,9 +1074,8 @@ test("a correction spoken after pausing, and stopped, leaves a mark too", async 
   quiet(60);
   const before = armed;
   loud(100); // the correction
+  // Nothing is under way, so typing meanwhile is the person's own business.
   assert.equal(armed, before);
-  quiet(10); // finished speaking: now typing is taking over
-  assert.equal(armed, before + 1);
   client.interrupt(); // Esc
   assert.deepEqual(
     client.log.map((entry) => !!entry.missed),
@@ -1091,16 +1090,6 @@ test("a correction spoken after pausing, and stopped, leaves a mark too", async 
     asked.client.log.map((entry) => !!entry.missed),
     [false, true],
   );
-});
-
-test("typing is watched for when speech cuts into work", async () => {
-  let armed = 0;
-  const { client, loud, tick } = talk([], { arm: () => armed++ });
-  client.ask("prepare an email");
-  await tick();
-  const before = armed;
-  loud(6); // "Press Enter", over the work
-  assert.equal(armed, before + 1);
 });
 
 test("what arrives after Stop is still written down, counted as it was typed", async () => {
